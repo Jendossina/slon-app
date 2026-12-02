@@ -41,16 +41,24 @@ const RECEIPT_SCHEMA = {
         additionalProperties: false
       }
     },
+    // Что именно сняли: фискальный Z-отчёт кассового аппарата похож на iiko,
+    // но выручка в нём неполная (нет Rahmat, кешбэка, долгов) — 01.12.2026
+    // Истикбол сохранил по нему 13,7 млн вместо 21,3 млн.
+    report_kinds: {
+      type: "array",
+      items: { type: "string", enum: ["iiko_shift", "iiko_cash_ops", "fiscal_z", "other"] }
+    },
     shift: { type: ["string", "null"] },
     shift_date: { type: ["string", "null"] },
     datetime: { type: ["string", "null"] }
   },
-  required: ["total", "lines", "deposits", "withdrawals", "cash_expected", "writeoffs", "discounts", "expenses", "shift", "shift_date", "datetime"],
+  required: ["total", "lines", "deposits", "withdrawals", "cash_expected", "writeoffs", "discounts", "expenses", "report_kinds", "shift", "shift_date", "datetime"],
   additionalProperties: false
 };
 
-const PROMPT = `Ты распознаёшь печатные кассовые отчёты iiko ресторана/бара на русском. На фото может быть
-один или два чека рядом: «Итого по смене» (Z-отчёт) и «Отчёт по внесениям и изъятиям».
+const PROMPT = `Ты распознаёшь печатные кассовые отчёты iiko ресторана/бара на русском. Фото может быть одно
+или несколько: «Итого по смене» и «Отчёт по внесениям и изъятиям», длинный чек бывает снят по частям
+или разрезан на несколько полос. Собери данные со всех фото в один ответ, одинаковые строки не дублируй.
 Суммы — целые числа в сумах (может быть отрицательным — верни как есть).
 Поля ответа:
 "total" — строка «ИТОГО (Продажи)»;
@@ -67,6 +75,11 @@ const PROMPT = `Ты распознаёшь печатные кассовые о
   category — «Зарплаты» для зарплат, авансов, стажёрских, бонусов и премий персоналу; «Товары» для закупок
   продуктов, табака, расходников; «Аренда»; «Коммунальные» (свет, газ, вода, интернет); иначе «Прочее».
   Внесения (ВНЕСЕНИЯ НАЛИЧНЫХ) в expenses НЕ включай. Нет такого чека — [];
+"report_kinds" — какие отчёты есть на фото: "iiko_shift" («Итого по смене»), "iiko_cash_ops" («Отчёт по
+  внесениям и изъятиям»), "fiscal_z" (фискальный «Z-отчет» со строками «Подкрепление», «Инкассация»,
+  «Контрольные пересчеты»), "other". Если есть только fiscal_z — всё равно заполни total из строки «Продажа»
+  раздела «Итого», lines — из типов оплат, deposits — «Подкрепление», withdrawals — «Инкассация»,
+  cash_expected — «Должно остаться в кассе»;
 "shift" — номер кассовой смены;
 "shift_date" — дата из строки «Смена открыта» в формате YYYY-MM-DD (дд.мм.гггг → гггг-мм-дд), иначе null;
 "datetime" — текущее время на чеке.
@@ -86,11 +99,13 @@ Deno.serve(async (req) => {
         status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" }
       });
     }
-    const { imageUrl, imageBase64, mimeType } = await req.json();
-    let imageBlock;
-    if (imageUrl) imageBlock = { type: "image", source: { type: "url", url: String(imageUrl) } };
-    else if (imageBase64) imageBlock = { type: "image", source: { type: "base64", media_type: mimeType || "image/jpeg", data: String(imageBase64) } };
-    else {
+    const { imageUrl, imageUrls, imageBase64, mimeType } = await req.json();
+    // Каждый чек отдельным крупным снимком: два длинных чека в одном кадре
+    // ужимались до цифр в 5 пикселей, и модель гадала.
+    const urls = (Array.isArray(imageUrls) ? imageUrls : imageUrl ? [imageUrl] : []).slice(0, 6).map(String);
+    const imageBlocks = urls.map((url) => ({ type: "image", source: { type: "url", url } }));
+    if (!imageBlocks.length && imageBase64) imageBlocks.push({ type: "image", source: { type: "base64", media_type: mimeType || "image/jpeg", data: String(imageBase64) } });
+    if (!imageBlocks.length) {
       return new Response(JSON.stringify({ error: "Нет изображения (imageUrl или imageBase64)" }), {
         status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" }
       });
@@ -98,16 +113,21 @@ Deno.serve(async (req) => {
 
     const resp = await fetch("https://api.anthropic.com/v1/messages", {
       method: "POST",
-      headers: { "Content-Type": "application/json", "x-api-key": apiKey, "anthropic-version": "2023-06-01" },
+      headers: {
+        "Content-Type": "application/json", "x-api-key": apiKey, "anthropic-version": "2023-06-01",
+        "anthropic-beta": "server-side-fallback-2026-07-01"
+      },
       body: JSON.stringify({
-        model: "claude-sonnet-5",
-        // max_tokens ограничивает размышления И ответ вместе. На 2000 длинный
-        // чек срывался примерно раз из шести: лимит уходил на размышления, JSON
-        // обрывался на полуслове, и человек видел «не удалось распознать» —
-        // переснимал чек, хотя дело было не в фотографии.
-        max_tokens: 8000,
-        output_config: { format: { type: "json_schema", schema: RECEIPT_SCHEMA } },
-        messages: [{ role: "user", content: [imageBlock, { type: "text", text: PROMPT }] }]
+        // 02.12.2026: с Sonnet 5 на Opus 5.5 — мелкие цифры на снимках чеков
+        // Sonnet читал с трудом и думал до обрыва.
+        model: "claude-opus-5-5",
+        // max_tokens ограничивает размышления И ответ вместе. 01.12.2026 на 8000
+        // всё ушло в размышления и JSON не успел начаться.
+        max_tokens: 16000,
+        output_config: { effort: "medium", format: { type: "json_schema", schema: RECEIPT_SCHEMA } },
+        // Если модель откажется, запрос сам повторится на запасной
+        fallbacks: "default",
+        messages: [{ role: "user", content: [...imageBlocks, { type: "text", text: PROMPT }] }]
       })
     });
     if (!resp.ok) {

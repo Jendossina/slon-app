@@ -275,8 +275,11 @@ function kassaCheckSums() {
   el.innerHTML = warn.map(w=>`<div>${w}</div>`).join('');
 }
 
+let kassaPhotos = []; // все снимки чеков текущей кассы; в photo_url — первый
+
 async function loadKassaForDate(t) {
   kassaEditDate = t;
+  kassaPhotos = [];
   kassaZ = { expenses: [], writeoffs: [], discounts: [] };
   renderKassaZ();
   ['kassa-existing-id','kassa-amount','kassa-deposits','kassa-withdrawals','kassa-expected','kassa-guests','kassa-photo-url'].forEach(id=>{ const e=document.getElementById(id); if(e) e.value=''; });
@@ -300,7 +303,8 @@ async function loadKassaForDate(t) {
       renderKassaZ();
       if(existing.photo_url) {
         document.getElementById('kassa-photo-url').value = existing.photo_url;
-        document.getElementById('kassa-photo-preview').innerHTML = `<img src="${escapeHtml(existing.photo_url)}" style="max-width:100%;border-radius:10px;max-height:160px;object-fit:cover" onclick="viewReport('${escJsAttr(existing.photo_url)}','image')">`;
+        kassaPhotos = Array.isArray(b.photos) && b.photos.length ? b.photos : [existing.photo_url];
+        document.getElementById('kassa-photo-preview').innerHTML = kassaPhotos.map(u=>`<img src="${escapeHtml(u)}" style="max-width:${kassaPhotos.length>1?'48%':'100%'};border-radius:10px;max-height:160px;object-fit:cover;margin:0 4px 4px 0" onclick="viewReport('${escJsAttr(u)}','image')">`).join('');
       }
       document.getElementById('kassa-hint').textContent = tr('fin.kassaExists',{d:t,n:formatNum(existing.amount)});
     } else {
@@ -313,28 +317,38 @@ async function loadKassaForDate(t) {
 function scanReceipt() {
   const input = document.createElement('input');
   // Без capture: телефон предложит выбор — снять камерой ИЛИ взять из галереи.
-  input.type = 'file'; input.accept = 'image/*';
+  // Несколько снимков: каждый чек крупно, отдельным кадром. Два длинных чека
+  // в одном кадре (01.12.2026) давали цифры в 5 пикселей — ИИ их не читал.
+  input.type = 'file'; input.accept = 'image/*'; input.multiple = true;
   input.onchange = async (e) => {
-    const file = e.target.files && e.target.files[0];
-    if(!file) return;
+    const files = [...(e.target.files || [])].slice(0, 6);
+    if(!files.length) return;
     const status = document.getElementById('kassa-scan-status');
     status.textContent = t('fin.scanLoading');
     try {
-      const fileToUpload = await compressImage(file, 2000, 0.85);
-      const path = `receipt-${Date.now()}.jpg`;
-      const { error: upErr } = await sb.storage.from('task-reports').upload(path, fileToUpload);
-      if(upErr) { status.textContent = t('common.uploadErr')+upErr.message; return; }
-      const { data: urlData } = sb.storage.from('task-reports').getPublicUrl(path);
-      const photoUrl = urlData.publicUrl;
-      document.getElementById('kassa-photo-url').value = photoUrl;
-      document.getElementById('kassa-photo-preview').innerHTML = `<img src="${escapeHtml(photoUrl)}" style="max-width:100%;border-radius:10px;max-height:160px;object-fit:cover">`;
+      const urls = [];
+      for(const [i, file] of files.entries()) {
+        // 2576 — предел, который модель видит без уменьшения
+        const fileToUpload = await compressImage(file, 2576, 0.88);
+        const path = `receipt-${Date.now()}-${i}.jpg`;
+        const { error: upErr } = await sb.storage.from('task-reports').upload(path, fileToUpload);
+        if(upErr) { status.textContent = t('common.uploadErr')+upErr.message; return; }
+        urls.push(sb.storage.from('task-reports').getPublicUrl(path).data.publicUrl);
+      }
+      const photoUrl = urls[0];
+      const showPhotos = () => {
+        document.getElementById('kassa-photo-url').value = photoUrl;
+        kassaPhotos = urls;
+        document.getElementById('kassa-photo-preview').innerHTML = urls.map(u=>`<img src="${escapeHtml(u)}" style="max-width:${urls.length>1?'48%':'100%'};border-radius:10px;max-height:160px;object-fit:cover;margin:0 4px 4px 0" onclick="viewReport('${escJsAttr(u)}','image')">`).join('');
+      };
+      showPhotos();
       status.textContent = t('fin.scanRecognizing');
       const { data: sessionData } = await sb.auth.getSession();
       const token = sessionData?.session?.access_token || SUPABASE_KEY;
       const res = await fetch('https://omeomdkurvtvirhfkffu.supabase.co/functions/v1/read-receipt', {
         method: 'POST',
         headers: { 'Content-Type':'application/json', 'apikey': SUPABASE_KEY, 'Authorization': 'Bearer '+token },
-        body: JSON.stringify({ imageUrl: photoUrl })
+        body: JSON.stringify({ imageUrls: urls })
       });
       const result = await res.json();
       // «Не распознал» и «сервис недоступен» — разные беды и лечатся по-разному:
@@ -347,8 +361,7 @@ function scanReceipt() {
       if(d.shift_date && /^\d{4}-\d{2}-\d{2}$/.test(d.shift_date) && d.shift_date !== kassaEditDate) {
         const di = document.getElementById('kassa-date'); if(di) di.value = d.shift_date;
         await loadKassaForDate(d.shift_date);
-        document.getElementById('kassa-photo-url').value = photoUrl;
-        document.getElementById('kassa-photo-preview').innerHTML = `<img src="${escapeHtml(photoUrl)}" style="max-width:100%;border-radius:10px;max-height:160px;object-fit:cover">`;
+        showPhotos();
         dateNote = ' ' + t('fin.dateFromReceipt',{d:d.shift_date.split('-').reverse().join('.')});
       }
       kassaClearLines();
@@ -359,7 +372,12 @@ function scanReceipt() {
       kassaZ = { expenses: d.expenses || [], writeoffs: d.writeoffs || [], discounts: d.discounts || [] };
       renderKassaZ();
       updateAvgCheck();
-      status.textContent = t('fin.scanDone') + dateNote;
+      // Фискальный Z-отчёт кассового аппарата вместо «Итого по смене» из iiko:
+      // выручка в нём без Rahmat, кешбэка и долгов, изъятий по строкам нет.
+      const kinds = d.report_kinds || [];
+      const warn = !kinds.includes('iiko_shift') && kinds.includes('fiscal_z') ? '\n' + t('fin.fiscalWarn')
+                 : kinds.includes('iiko_shift') && !kinds.includes('iiko_cash_ops') ? '\n' + t('fin.noCashOps') : '';
+      status.textContent = t('fin.scanDone') + dateNote + warn;
     } catch(err) { status.textContent = t('common.error')+err.message; }
   };
   input.click();
@@ -385,7 +403,8 @@ async function saveKassa() {
     lines,
     deposits: _kv('kassa-deposits'), withdrawals: _kv('kassa-withdrawals'), cash_expected: _kv('kassa-expected'),
     guests: _kv('kassa-guests') || null,
-    expenses: kassaZ.expenses, writeoffs: kassaZ.writeoffs, discounts: kassaZ.discounts
+    expenses: kassaZ.expenses, writeoffs: kassaZ.writeoffs, discounts: kassaZ.discounts,
+    photos: kassaPhotos.length > 1 ? kassaPhotos : undefined
   };
   const photo_url = document.getElementById('kassa-photo-url').value || null;
   const description = lines.length
