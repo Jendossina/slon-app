@@ -645,7 +645,9 @@ async function checkinVideoUploaded(url) {
   try {
     const r = await fetch(url, { method: 'HEAD', cache: 'no-store' });
     if(r.ok) return 'yes';
-    if(r.status === 404) return 'no';
+    // Хранилище Supabase на отсутствующий файл отвечает 400, а не 404 (видно в
+    // логах). Раньше 400 считался «нет связи», и ролик не досылался никогда.
+    if(r.status === 404 || r.status === 400) return 'no';
     return 'unknown';
   } catch(e) { return 'unknown'; }
 }
