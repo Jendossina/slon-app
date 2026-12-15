@@ -386,6 +386,17 @@ async function uploadChecklistMedia() {
       prepared.push({ file: fileToUpload, isVideo, raw, path: `checklist-${templateId}-${Date.now()}-${i}.${ext}` });
     }
 
+    // Старые и уже отправленные фото не пропускаем (js/photo-dup.js).
+    // Отказавший снимок убираем из списка — остальные можно отправить сразу.
+    setBar(t('dup.checking'));
+    const dup = await checkPhotosNotReused(prepared.map((p, i) => ({ file: clMediaFiles[i], blob: p.isVideo ? null : p.file })));
+    if(!dup.ok) {
+      hideBar();
+      if(dup.index >= 0) { clMediaFiles.splice(dup.index, 1); renderChecklistMediaPreview(); }
+      await showPhotoRejected(dup.msg);
+      return;
+    }
+
     setBar(total > 1 ? t('cl.uploadingN', { n: total }) : t('common.uploadingFile'));
     const results = await Promise.all(prepared.map(async p => {
       // cacheControl — чтобы просмотр уже загруженного фото не тянул его заново:
@@ -448,6 +459,7 @@ async function uploadChecklistMedia() {
       clBaseline = (currentChecklistLog?.items_done || []).slice();
     }
 
+    registerPhotoFingerprints(dup.hashes, uploaded.map(u => u.url), 'checklist');
     hideBar();
     closeModal('modal-checklist-media');
     showToast(uploaded.length>1 ? t('cl.photosAttached',{n:uploaded.length}) : t('cl.photoAttached'));
