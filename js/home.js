@@ -9,6 +9,7 @@ async function loadHome() {
   document.getElementById('home-role-text').textContent = roleLabels[role] || '';
   if(typeof flushPendingCheckinVideo === 'function') flushPendingCheckinVideo();
   loadHomeAnnouncements();
+  if(typeof renderNewYear === 'function') renderNewYear();
   if(typeof renderInstallCard === 'function') renderInstallCard();
   if(typeof renderStopListCard === 'function') renderStopListCard();
   if(typeof renderHookahCard === 'function') renderHookahCard();

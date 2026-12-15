@@ -74,6 +74,8 @@ const I18N = {
     'role.admin': '👑 Управляющий', 'role.manager': '📋 Менеджер', 'role.employee': '👤 Сотрудник', 'role.boss': '🦉 Владелец (наблюдатель)',
     // Личный кабинет
     // Главная
+    'ny.countdown': 'До Нового года {n} {word}', 'ny.tomorrow': 'С наступающим! Новый год уже этой ночью 🎆',
+    'ny.happy': 'С Новым {year} годом! 🎆', 'ny.on': '❄️ Новогодняя тема включена', 'ny.off': 'Новогодняя тема выключена', 'ny.turnOff': 'Выключить новогоднюю тему', 'ny.turnOn': 'Включить новогоднюю тему',
     'home.welcomeDefault': 'Добро пожаловать!', 'home.welcome': 'Привет, {name}!',
     'home.stats.revenue': 'Выручка сегодня', 'home.stats.bookings': 'Брони', 'home.stats.forToday': 'на сегодня',
     'home.myTasks': 'Мои задачи', 'home.tasksToday': 'Задачи на сегодня',
