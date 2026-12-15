@@ -623,17 +623,43 @@ let dashClTpl = null;   // открыт разбор конкретного че
 function openDashChecklist(id) { dashClTpl = id; loadDashChecklists(); }
 function closeDashChecklist() { dashClTpl = null; loadDashChecklists(); }
 
+let dashZoneLogs = [], dashZoneNames = {};
+
+// Фото и замечания ИИ по зонам одного заполнения
+function openDashZones(i) {
+  const l = dashZoneLogs[i];
+  if(!l) return;
+  const reps = Object.entries(l.zone_reports || {})
+    .sort((a, b) => (dashZoneNames[a[0]]?.sort || 0) - (dashZoneNames[b[0]]?.sort || 0));
+  const content = document.getElementById('view-report-content');
+  content.innerHTML = `<div style="display:flex;flex-direction:column;gap:16px">` + reps.map(([zid, r]) => {
+    const tone = r.verdict === 'ok' ? 'ok' : r.verdict === 'fix' ? 'bad' : 'warn';
+    const label = r.verdict === 'ok' ? t('clz.ok') : r.verdict === 'fix' ? t('clz.fix') : t('clz.retake');
+    return `<div>
+      <div style="font-weight:700;margin-bottom:6px">${escapeHtml(dashZoneNames[zid]?.name || '—')} <span class="dsh-chip ${tone}">${label}</span></div>
+      <img src="${escapeHtml(r.url)}" loading="lazy" style="width:100%;border-radius:12px" onclick="viewReport('${escJsAttr(r.url)}','image')">
+      ${r.issues && r.issues.length ? `<ul style="margin:8px 0 0 18px;font-size:13px;line-height:1.45">${r.issues.map(x => `<li>${escapeHtml(x)}</li>`).join('')}</ul>` : ''}
+      ${r.comment ? `<div style="font-size:12px;color:var(--text-secondary);margin-top:6px">${escapeHtml(r.comment)}</div>` : ''}
+      <div style="font-size:11px;color:var(--text-muted);margin-top:4px">${escapeHtml(r.by || '')}${r.attempts > 1 ? ' · ' + t('clz.attempt', { n:r.attempts }) : ''}</div>
+    </div>`;
+  }).join('') + `</div>`;
+  openModal('modal-view-report');
+}
+
 async function loadDashChecklists() {
   const content = document.getElementById('dashboard-content');
   content.innerHTML = `<div class="loading">${t('dash.collecting')}</div>`;
   const fids = dashActiveFilials().map(f => f.id);
   const { from, to } = dashDateRange();
   try {
-    const [logRes, tplRes, missRes] = await Promise.all([
-      sb.from('checklist_logs').select('template_id,date,items_done,items_by,completed,user_name').in('filial', fids).gte('date', from).lte('date', to),
+    const [logRes, tplRes, missRes, zoneRes] = await Promise.all([
+      sb.from('checklist_logs').select('template_id,date,items_done,items_by,completed,user_name,zone_reports,filial').in('filial', fids).gte('date', from).lte('date', to),
       sb.from('checklist_templates').select('id,name,department,items').eq('is_active', true),
       sb.from('checklist_misses').select('*').in('filial', fids).gte('date', from).lte('date', to).order('date', { ascending:false }),
+      // Удалённые зоны тоже: в старых отчётах по ним остались итоги
+      sb.from('checklist_zones').select('id,name,sort'),
     ]);
+    const zoneById = {}; (zoneRes.data || []).forEach(z => { zoneById[z.id] = z; });
     const tpl = {}; (tplRes.data || []).forEach(x => { tpl[x.id] = x; });
     const logs = logRes.data || [];
     const misses = missRes.data || [];
@@ -706,6 +732,33 @@ async function loadDashChecklists() {
       html += dashSection(t('dash.c.missesTitle'),
         head.map(missRow).join('') + (tail.length ? dashFold(t('dash.c.showRest', { n:tail.length }), '', tail.map(missRow).join('')) : ''),
         { count: misses.length, color: 'var(--bad)', hint: t('dash.c.missesHint') });
+    }
+
+    // ===== Фотоотчёт по зонам: что ИИ принял и что велел доделать =====
+    dashZoneLogs = logs.filter(l => tpl[l.template_id] && l.zone_reports && Object.keys(l.zone_reports).length)
+      .sort((a, b) => b.date.localeCompare(a.date));
+    dashZoneNames = zoneById;
+    if(dashZoneLogs.length) {
+      const zoneLine = (l, i) => {
+        const reps = Object.entries(l.zone_reports);
+        const ok = reps.filter(([, r]) => r.verdict === 'ok').length;
+        const p = Math.round(ok / reps.length * 100);
+        return dashLine({
+          name: escapeHtml(tpl[l.template_id].name),
+          val: `${ok}<small>/${reps.length} ${t('dash.c.zonesAccepted')}</small>`, color: dashTone(p),
+          meta: fmtDateShort(l.date, { weekday:'short', day:'numeric', month:'short' })
+                + (fids.length > 1 ? ' · ' + escapeHtml(getFilialName(l.filial)) : ''),
+          chips: reps.map(([zid, r]) => dashChip(
+            (r.verdict === 'ok' ? '✓ ' : r.verdict === 'fix' ? '⚠ ' : '↻ ')
+            + escapeHtml(zoneById[zid]?.name || '—') + (r.attempts > 1 ? ' ×' + r.attempts : ''),
+            r.verdict === 'ok' ? 'ok' : r.verdict === 'fix' ? 'bad' : 'warn')),
+          onclick: `openDashZones(${i})`,
+        });
+      };
+      const head = dashZoneLogs.slice(0, 8), tail = dashZoneLogs.slice(8);
+      html += dashSection(t('dash.c.zonesTitle'),
+        head.map(zoneLine).join('') + (tail.length ? dashFold(t('dash.c.showRest', { n:tail.length }), '', tail.map((l, i) => zoneLine(l, i + 8)).join('')) : ''),
+        { count: dashZoneLogs.length, hint: t('dash.c.zonesHint') });
     }
 
     // ===== По чек-листам =====

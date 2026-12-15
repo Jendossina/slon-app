@@ -156,9 +156,11 @@ async function loadChecklist(type) {
       html += '</div>';
     });
 
+    html += '<div id="cl-zones-block"></div>';
     html += checklistMediaBlock(template.id);
 
     content.innerHTML = html;
+    if(typeof renderChecklistZones === 'function') renderChecklistZones(template);
     subscribeChecklistRealtime(template.id, todayStr); // мгновенная синхронизация (realtime)
     startChecklistPolling();                            // запасной опрос, если realtime отвалится
   } catch(e) { console.error(e); content.innerHTML=`<div class="loading">${t('cl.loadErrShort')}</div>`; }

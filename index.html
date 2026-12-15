@@ -484,6 +484,36 @@ body.boss-readonly [data-edit-only] { display: none !important; }
 .screens-add { width: 100%; padding: 12px; border-radius: 10px; border: none; background: var(--gold-dark);
                color: #fff; font-size: 13px; font-weight: 600; cursor: pointer; margin-bottom: 8px; }
 .screens-thumb { width: 100%; max-height: 160px; object-fit: contain; border-radius: 9px; background: #000; margin-top: 8px; }
+/* ===== ФОТООТЧЁТ ПО ЗОНАМ (js/zones.js) ===== */
+.clz-hint { font-size: 12px; color: var(--text-muted); line-height: 1.4; margin-bottom: 4px; }
+.clz-row { padding: 12px 0; border-bottom: 1px solid var(--border); }
+.clz-row:last-of-type { border-bottom: none; }
+.clz-head { display: flex; gap: 10px; align-items: flex-start; }
+.clz-ref { width: 52px; height: 52px; border-radius: 9px; object-fit: cover; cursor: pointer; flex-shrink: 0; border: 2px solid var(--gold); }
+.clz-name { font-size: 14px; font-weight: 600; color: var(--text-primary); }
+.clz-crit { font-size: 12px; color: var(--text-muted); margin-top: 2px; line-height: 1.35; white-space: pre-line; }
+.clz-badge { display: inline-block; font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 20px; margin-left: 4px; vertical-align: 1px; background: var(--surface-2); border: 1px solid var(--border); color: var(--text-muted); }
+.clz-badge.ok { background: var(--ok-bg); color: var(--ok); border-color: transparent; }
+.clz-badge.warn { background: var(--warn-bg); color: var(--warn); border-color: transparent; }
+.clz-badge.bad { background: var(--bad-bg); color: var(--bad); border-color: transparent; }
+.clz-report { display: flex; gap: 10px; margin-top: 10px; padding: 10px; border-radius: 10px; background: var(--surface-2); }
+.clz-report img { width: 64px; height: 64px; border-radius: 8px; object-fit: cover; cursor: pointer; flex-shrink: 0; }
+.clz-report ul { margin: 0 0 4px 16px; font-size: 13px; color: var(--text-primary); line-height: 1.4; }
+.clz-comment { font-size: 12px; color: var(--text-secondary); line-height: 1.35; }
+.clz-meta { font-size: 11px; color: var(--text-muted); margin-top: 4px; }
+.clz-shoot { width: 100%; margin-top: 10px; padding: 10px; border-radius: 10px; border: 1px solid var(--border); background: var(--surface-2); color: var(--text-primary); font-size: 13px; font-weight: 600; cursor: pointer; }
+.clz-shoot.primary { background: var(--gold-dark); border-color: var(--gold-dark); color: #fff; }
+.clz-shoot:disabled { opacity: 0.55; }
+.clz-edit { width: 100%; padding: 10px; border-radius: 10px; border: 1px dashed var(--gold); background: none; color: var(--gold-dark); font-size: 13px; font-weight: 600; cursor: pointer; }
+[data-theme="dark"] .clz-edit { color: var(--gold); }
+.clz-ed-row { display: flex; align-items: center; gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--border); }
+.clz-ed-row img, .clz-ed-noimg { width: 46px; height: 46px; border-radius: 8px; object-fit: cover; flex-shrink: 0; display: flex; align-items: center; justify-content: center; background: var(--surface-2); }
+.clz-ed-row button { background: var(--surface-2); border: 1px solid var(--border); border-radius: 8px; padding: 6px 10px; cursor: pointer; color: var(--text-primary); }
+.clz-ed-row button:disabled { opacity: 0.35; }
+.clz-ed-refs { display: flex; gap: 8px; flex-wrap: wrap; }
+.clz-ed-ref { position: relative; }
+.clz-ed-ref img { width: 84px; height: 84px; border-radius: 10px; object-fit: cover; }
+.clz-ed-ref button { position: absolute; top: -6px; right: -6px; width: 22px; height: 22px; border-radius: 50%; border: none; background: #a13c3c; color: #fff; font-size: 11px; cursor: pointer; }
 /* ===== НОВОГОДНЯЯ ТЕМА (js/newyear.js ставит класс .ny на <html>) ===== */
 #ny-snow { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 97; }
 /* Гирлянда по верхнему краю шапок: провод + лампочки четырёх цветов,
@@ -1716,6 +1746,15 @@ body.boss-readonly [data-edit-only] { display: none !important; }
   </div>
 </div>
 
+<div class="modal-overlay" id="modal-cl-zones">
+  <div class="modal">
+    <button class="modal-close" onclick="closeModal('modal-cl-zones')">✕</button>
+    <div class="modal-title" style="margin-bottom:4px" data-i18n="clz.edTitle">🎯 Зоны и эталоны</div>
+    <div id="clz-editor-sub" style="font-size:12px;color:var(--text-muted);margin-bottom:14px"></div>
+    <div id="clz-editor-body"></div>
+  </div>
+</div>
+
 <div class="modal-overlay" id="modal-view-report">
   <div class="modal">
     <button class="modal-close" onclick="closeModal('modal-view-report')">✕</button>
@@ -1826,6 +1865,7 @@ body.boss-readonly [data-edit-only] { display: none !important; }
 <script defer src="js/admin.js"></script>
 <script defer src="js/schedule.js"></script>
 <script defer src="js/checklists.js"></script>
+<script defer src="js/zones.js"></script>
 <script defer src="js/kb.js"></script>
 <script defer src="js/supply.js"></script>
 <script defer src="js/dishware.js"></script>

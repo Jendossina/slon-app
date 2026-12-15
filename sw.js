@@ -20,7 +20,7 @@
 // Отсюда правило: поменял любой файл оболочки — подними CACHE_VERSION.
 // За этим следит CI (scripts/check-sw-version.mjs), забыть не даст.
 
-const CACHE_VERSION = 'slon-shell-v165';
+const CACHE_VERSION = 'slon-shell-v166';
 
 const SHELL_FILES = [
   '/',
@@ -43,6 +43,7 @@ const SHELL_FILES = [
   '/js/admin.js',
   '/js/schedule.js',
   '/js/checklists.js',
+  '/js/zones.js',
   '/js/kb.js',
   '/js/supply.js',
   '/js/dishware.js',
