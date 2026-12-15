@@ -738,7 +738,7 @@ async function loadDashChecklists() {
     dashZoneLogs = logs.filter(l => tpl[l.template_id] && l.zone_reports && Object.keys(l.zone_reports).length)
       .sort((a, b) => b.date.localeCompare(a.date));
     dashZoneNames = zoneById;
-    if(dashZoneLogs.length) {
+    if(dashZoneLogs.length && canSeeZones()) {
       const zoneLine = (l, i) => {
         const reps = Object.entries(l.zone_reports);
         const ok = reps.filter(([, r]) => r.verdict === 'ok').length;

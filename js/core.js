@@ -1284,6 +1284,15 @@ function canSeeScreens() {
   return !!currentUser && SCREENS_PREVIEW_USERS.indexOf(currentUser.id) >= 0;
 }
 
+// Фотоотчёт по зонам с проверкой ИИ (js/zones.js) — пока только владельцу:
+// 15.12.2026 он попросил сначала проверить сам. Он же заводит зоны, хотя роль
+// владельца — наблюдатель (запись разрешена ему политикой в базе отдельно).
+// Открыть всем — убрать проверку здесь; права менеджеров в базе уже есть.
+const ZONES_PREVIEW_USERS = ['8d0f1022-502a-4d46-95bf-743d564ba505'];
+function canSeeZones() {
+  return !!currentUser && ZONES_PREVIEW_USERS.indexOf(currentUser.id) >= 0;
+}
+
 function openMoreMenu() {
   // Группы разделов. show определяет, кому пункт виден.
   const groups = [

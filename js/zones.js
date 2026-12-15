@@ -17,6 +17,7 @@ let clZonePending = null;  // id зоны, для которой открыта 
 async function renderChecklistZones(template) {
   const el = document.getElementById('cl-zones-block');
   if(!el) return;
+  if(!canSeeZones()) { el.innerHTML = ''; return; }
   const { data } = await sb.from('checklist_zones').select('*')
     .eq('template_id', template.id).eq('filial', currentFilial).eq('is_active', true)
     .order('sort').order('id');
@@ -26,7 +27,8 @@ async function renderChecklistZones(template) {
   drawChecklistZones();
 }
 
-function clZoneCanEdit() { return canEditData() && !isBoss(); }
+// На время обкатки зоны видит и заводит только владелец (canSeeZones в core.js)
+function clZoneCanEdit() { return canSeeZones(); }
 
 function drawChecklistZones() {
   const el = document.getElementById('cl-zones-block');
