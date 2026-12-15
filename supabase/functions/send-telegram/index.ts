@@ -69,7 +69,8 @@ Deno.serve(async (req)=>{
         const file = await fetch(it.media);
         if (!file.ok) continue;                    // ролик удалён по сроку хранения — пропускаем
         const name = `file${i}`;
-        form.append(name, await file.blob(), `${name}.mp4`);
+        // Фото тоже бывают (повторные фото в отчётах — альбом «было/стало»)
+        form.append(name, await file.blob(), `${name}.${it.type === 'photo' ? 'jpg' : 'mp4'}`);
         parts.push({ type: it.type || 'video', media: `attach://${name}`,
                      caption: it.caption, parse_mode: 'HTML' });
       }

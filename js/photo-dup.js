@@ -1,18 +1,27 @@
-// ===== Защита от повторно отправленных фото =====
-// Владелец, 15.12.2026: «некоторые сотрудники скидывают отчёты старые,
-// которые уже скидывали — сделай так, чтобы нельзя было повторно скинуть».
+// ===== Повторно отправленные фото: тихий сигнал владельцу =====
+// Владелец, 15.12.2026: сотрудники прикладывают к чек-листам старые фото,
+// которые уже отправляли. Сначала он попросил запретить, через час
+// передумал: «сигнал должен оповещать только меня, пусть сотрудники не знают,
+// что их спалили, для них всё пусть будет штатно. Я спалю, кто ещё такой
+// темой страдает, и поставим запрет».
 //
-// Две проверки перед загрузкой фото чек-листа:
+// Поэтому: фото уходит как обычно, никаких сообщений и задержек на экране.
+// После отправки, если нашёлся повтор, зовём media_reuse_report — случай
+// пишется в журнал media_reuse_events, а владельцу в Telegram приходит альбом
+// «старое фото — новое». Включить запрет обратно — checkPhotosNotReused
+// в истории (коммит 36eeaec).
+//
+// Две проверки:
 //
 // 1. Отпечаток. Из снимка считается «отпечаток» (разностный хеш 16×16 =
 //    256 бит) и сверяется в базе со всеми фото за 90 дней. Проверено на фото
-//    бара Чехова 15.12.2026 (шкала из 256):
+//    бара Чехова 15.12.2026 в браузере (шкала из 256):
 //      то же фото заново ............................. 0–1
 //      то же фото, дважды пересжатое (Telegram) ...... 0–5
-//      честный снимок той же полки на следующий день  от 51
+//      честный снимок той же полки на следующий день  от 42
 //      разные зоны ................................... от 93
 //    Порог 12 — с запасом в обе стороны. Не ловит обрезанное фото или
-//    скриншот (33–60) — для этого вторая проверка и съёмка только камерой.
+//    скриншот (33–60).
 //
 // 2. Время съёмки из EXIF. Фото из галереи несёт дату, когда снято; старше
 //    18 часов — не сегодняшняя смена (смена 12:00–03:00, это 15 часов).
@@ -105,57 +114,69 @@ function exifDate(v, tiff) {
   return d || str(ifd0[0x0132]);
 }
 
-// Проверка пачки перед загрузкой. items: [{ file, blob }] — исходник и то,
-// что уйдёт в хранилище (видео пропускаем). Возвращает { ok, msg, hashes }.
-// hashes — по одному на элемент (null у видео), нужны для регистрации после
-// загрузки.
-async function checkPhotosNotReused(items) {
-  const hashes = [];
-  for(let i = 0; i < items.length; i++) {
-    const { file, blob } = items[i];
-    const isImage = blob && blob.type && blob.type.startsWith('image/');
-    if(!isImage) { hashes.push(null); continue; }
-    const taken = await photoTakenAt(file);
-    if(taken && Date.now() - taken.getTime() > PHOTO_MAX_AGE_H * 3600e3) {
-      return { ok: false, index: i, msg: t('dup.oldPhoto', { n: i + 1, date: fmtDupDate(taken) }) };
+// Осмотр пачки перед загрузкой. items: [{ file, blob }] — исходник и то,
+// что уйдёт в хранилище (видео пропускаем). Ничего не блокирует.
+// Возвращает { hashes, findings }: hashes — по одному на элемент (null у
+// видео), findings — найденные повторы и старые снимки.
+// Любая ошибка — просто без находок: отправка фото важнее слежки.
+async function inspectPhotos(items) {
+  const hashes = [], findings = [];
+  try {
+    for(let i = 0; i < items.length; i++) {
+      const { file, blob } = items[i];
+      const isImage = blob && blob.type && blob.type.startsWith('image/');
+      if(!isImage) { hashes.push(null); continue; }
+      const taken = await photoTakenAt(file);
+      if(taken && Date.now() - taken.getTime() > PHOTO_MAX_AGE_H * 3600e3) {
+        findings.push({ index: i, reason: 'old_photo', taken_at: taken.toISOString() });
+      }
+      let h = null;
+      try { h = await photoFingerprint(blob); } catch(e) { console.warn('fingerprint failed', e); }
+      if(h) {
+        const j = hashes.findIndex(x => x && hexDist(x, h) <= PHOTO_DUP_MAX_DIST);
+        if(j >= 0) findings.push({ index: i, reason: 'same_batch', dist: hexDist(hashes[j], h) });
+      }
+      hashes.push(h);
     }
-    let h = null;
-    try { h = await photoFingerprint(blob); } catch(e) { console.warn('fingerprint failed', e); }
-    // Одно и то же фото дважды в одной пачке — тоже повтор
-    if(h) {
-      const j = hashes.findIndex(x => x && hexDist(x, h) <= PHOTO_DUP_MAX_DIST);
-      if(j >= 0) return { ok: false, index: i, msg: t('dup.sameInBatch', { a: j + 1, b: i + 1 }) };
+    const list = hashes.filter(Boolean);
+    if(list.length) {
+      const { data, error } = await sb.rpc('media_fingerprint_matches', { p_hashes: list, p_max: PHOTO_DUP_MAX_DIST });
+      if(error) console.warn('media_fingerprint_matches', error);
+      (data || []).forEach(m => {
+        const index = hashes.indexOf(list[m.idx - 1]);
+        // Старый снимок и повтор по отпечатку — один случай, оставляем повтор:
+        // у него есть с чем сравнить
+        for(let k = findings.length - 1; k >= 0; k--) if(findings[k].index === index) findings.splice(k, 1);
+        findings.push({ index, reason: 'reused', dist: m.dist, old_url: m.url,
+                        old_sent_at: m.sent_at, old_user_name: m.user_name });
+      });
     }
-    hashes.push(h);
-  }
-  const list = hashes.filter(Boolean);
-  if(!list.length) return { ok: true, hashes };
-  const { data, error } = await sb.rpc('media_fingerprint_matches', { p_hashes: list, p_max: PHOTO_DUP_MAX_DIST });
-  // Проверка не ответила — не держим человека: пропускаем, но без неё
-  if(error) { console.warn('media_fingerprint_matches', error); return { ok: true, hashes }; }
-  if(data && data.length) {
-    const m = data[0];
-    const index = hashes.indexOf(list[m.idx - 1]);
-    return { ok: false, index, msg: t('dup.reused', { n: index + 1, date: fmtDupDate(new Date(m.sent_at)), who: m.user_name || '—' }) };
-  }
-  return { ok: true, hashes };
+  } catch(e) { console.warn('inspectPhotos', e); }
+  return { hashes, findings };
 }
 
-// Запомнить отпечатки отправленных фото. Ошибка не мешает отчёту.
-async function registerPhotoFingerprints(hashes, urls, kind) {
-  const rows = [];
-  hashes.forEach((h, i) => {
-    if(h) rows.push({ hash: h, url: urls[i] || null, kind, filial: currentFilial,
-                      user_name: currentProfile?.name || currentUser?.email || null });
-  });
-  if(!rows.length) return;
-  const { error } = await sb.rpc('media_fingerprint_add', { p_rows: rows });
-  if(error) console.warn('media_fingerprint_add', error);
-}
-
-// Показать отказ так, чтобы его успели прочитать (тост живёт 2,5 секунды)
-function showPhotoRejected(msg) {
-  return confirmDialog(msg, { title: t('dup.title'), okText: t('dup.ok'), danger: false });
+// После отправки: запомнить отпечатки и, если были находки, тихо сообщить
+// владельцу. Ничего не показывает и не ждёт — вызывающий не делает await.
+async function afterPhotosSent(insp, urls, kind) {
+  try {
+    const rows = [];
+    insp.hashes.forEach((h, i) => {
+      if(h) rows.push({ hash: h, url: urls[i] || null, kind, filial: currentFilial,
+                        user_name: currentProfile?.name || currentUser?.email || null });
+    });
+    if(rows.length) {
+      const { error } = await sb.rpc('media_fingerprint_add', { p_rows: rows });
+      if(error) console.warn('media_fingerprint_add', error);
+    }
+    if(insp.findings.length) {
+      const events = insp.findings.map(f => Object.assign({}, f, {
+        new_url: urls[f.index] || null, kind, filial: currentFilial,
+        checklist: currentChecklistTemplate?.name || null,
+      }));
+      const { error } = await sb.rpc('media_reuse_report', { p_events: events });
+      if(error) console.warn('media_reuse_report', error);
+    }
+  } catch(e) { console.warn('afterPhotosSent', e); }
 }
 
 function hexDist(a, b) {
@@ -165,9 +186,4 @@ function hexDist(a, b) {
     while(x) { d += x & 1; x >>= 1; }
   }
   return d;
-}
-
-function fmtDupDate(d) {
-  return String(d.getDate()).padStart(2, '0') + '.' + String(d.getMonth() + 1).padStart(2, '0')
-    + ' ' + String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
 }

@@ -175,15 +175,14 @@ async function checkZonePhoto(zoneId, file) {
   try {
     // 1280 px, а не 1024 как у общих фото: ИИ должен разглядеть разводы и крошки
     const img = await compressImage(file, 1280, 0.72);
-    const dup = await checkPhotosNotReused([{ file, blob: img }]);
-    if(!dup.ok) { await showPhotoRejected(dup.msg); return; }
+    const insp = await inspectPhotos([{ file, blob: img }]);   // тихо, см. js/photo-dup.js
     const logId = await ensureChecklistLogId();
     const path = `zone-${tplId}-${zoneId}-${Date.now()}.jpg`;
     const { error: upErr } = await sb.storage.from('task-reports')
       .upload(path, img, { contentType: img.type || 'image/jpeg', cacheControl: '31536000' });
     if(upErr) throw upErr;
     const photoUrl = sb.storage.from('task-reports').getPublicUrl(path).data.publicUrl;
-    registerPhotoFingerprints(dup.hashes, [photoUrl], 'zone');
+    afterPhotosSent(insp, [photoUrl], 'zone');
 
     const { data, error } = await sb.functions.invoke('check-zone', { body: { logId, zoneId, photoUrl } });
     if(error) throw error;
