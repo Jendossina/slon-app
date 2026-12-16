@@ -1311,6 +1311,53 @@ test('видео прихода без лица не засчитывается'
   expect((await run([])).ok, 'кадров нет — не мешаем').toBe(true);
 });
 
+// Гео-проверка прихода (вернули 16.12.2026): идёт ДО камеры. Далеко от точки
+// филиала — камера не открывается и прихода нет; рядом — съёмка начинается.
+test('гео: далеко от заведения отметиться нельзя, рядом — можно', async ({ page }) => {
+  await page.route('**/rest/v1/**', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: '[]' }));
+  await page.route('**/rest/v1/filial_geo**', (route) => route.fulfill({
+    status: 200, contentType: 'application/json',
+    body: JSON.stringify({ filial: 'chekhov', lat: 41.3111, lng: 69.2797, radius_m: 50 }),
+  }));
+  await page.goto('/');
+  await page.waitForFunction(() => typeof window.startCheckIn === 'function');
+
+  const res = await page.evaluate(async () => {
+    currentProfile = { role: 'employee', name: 'Тест', employee_id: 1 };
+    currentUser = { id: '00000000-0000-0000-0000-000000000001', email: 'x@slon.uz' };
+    let cameraAsked = 0;
+    navigator.mediaDevices.getUserMedia = async () => { cameraAsked++; throw Object.assign(new Error('x'), { name: 'NotAllowedError' }); };
+    document.getElementById('checkin-video-file').click = () => {};
+    const at = (lat, lng) => { navigator.geolocation.getCurrentPosition = (ok) => ok({ coords: { latitude: lat, longitude: lng, accuracy: 20 } }); };
+    const out = {};
+    at(41.3300, 69.2797);                       // ~2 км
+    await startCheckIn();
+    out.farCamera = cameraAsked;
+    out.farStatus = (await verifyCheckinLocation('chekhov')).message || '';
+    at(41.3112, 69.2798);                       // ~15 м
+    await startCheckIn();
+    out.nearCamera = cameraAsked;
+    // Нет доступа к геолокации
+    navigator.geolocation.getCurrentPosition = (ok, fail) => fail({ code: 1, message: 'denied' });
+    out.denied = await verifyCheckinLocation('chekhov');
+    out.oldApk = (() => {
+      const ua = Object.getOwnPropertyDescriptor(Navigator.prototype, 'userAgent');
+      Object.defineProperty(navigator, 'userAgent', { value: 'Mozilla/5.0 (Linux; Android 16; X; wv) AppleWebKit SlonApp/1.2.4', configurable: true });
+      const r = isOldApkWithoutGeo();
+      Object.defineProperty(navigator, 'userAgent', { value: 'Mozilla/5.0 (Linux; Android 16; X; wv) AppleWebKit SlonApp/1.2.5', configurable: true });
+      const r2 = isOldApkWithoutGeo();
+      return [r, r2];
+    })();
+    return out;
+  });
+
+  expect(res.farCamera, 'далеко — камеру не открываем').toBe(0);
+  expect(res.farStatus, 'человеку сказано, что он далеко').toContain('м от');
+  expect(res.nearCamera, 'рядом — переходим к съёмке').toBe(1);
+  expect(res.denied.ok, 'нет доступа к геолокации — отметки нет').toBe(false);
+  expect(res.oldApk, 'старая сборка APK распознаётся, новая — нет').toEqual([true, false]);
+});
+
 // Отмена записи в приложении — отметки нет
 test('отмена записи видео не оставляет отметку прихода', async ({ page }) => {
   await page.route('**/rest/v1/**', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: '[]' }));

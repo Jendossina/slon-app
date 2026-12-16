@@ -369,6 +369,13 @@ async function startCheckIn() {
   if(checkinBusy) return;
   checkinBusy = true;
   try {
+    // Гео — ПЕРВЫМ шагом, до камеры: далеко от заведения — снимать незачем.
+    // Если у филиала точка не задана, проверки нет.
+    setCheckInStatus(t('att.checkGeo'));
+    const { data: myShifts } = await sb.from('schedules').select('*').eq('date', businessToday()).eq('employee_id', currentProfile.employee_id);
+    const geo = await verifyCheckinLocation(pickDayShift(myShifts)?.filial || currentFilial);
+    if(!geo.ok) { setCheckInStatus(geo.message, 'bad'); showToast(geo.message); return; }
+    setCheckInStatus(geo.soft || '', geo.soft ? 'bad' : '');
     checkinOnReady = finishCheckInWithVideo;
     const how = await recordCheckinVideo();
     if(how === 'recording') return;          // дальше — onstop → finishCheckInWithVideo

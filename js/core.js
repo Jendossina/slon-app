@@ -212,9 +212,79 @@ function deptSection(dept, count, innerHtml) {
   </div>`;
 }
 
-// Гео-проверка отметки прихода убрана: на части Android-телефонов геолокация
-// не работает даже в других приложениях, и такие сотрудники не могли отметиться.
-// Место подтверждает обязательное видео с камеры.
+// ===== Геолокация отметки прихода =====
+// Снимали 06.08.2026 (на части андроидов местоположение не определялось),
+// возвращали 21.11.2026 и откатили (APK без разрешения), вернули 16.12.2026 —
+// вместо платной ИИ-проверки места. Проверка включается на филиал отдельно: пока
+// управляющий не поставил точку в «Сотрудниках», отметка там идёт без гео.
+// Расстояние между двумя точками в метрах (формула гаверсинуса)
+function haversineMeters(lat1, lng1, lat2, lng2) {
+  const R = 6371000, toRad = x => x * Math.PI / 180;
+  const dLat = toRad(lat2 - lat1), dLng = toRad(lng2 - lng1);
+  const a = Math.sin(dLat/2)**2 + Math.cos(toRad(lat1))*Math.cos(toRad(lat2))*Math.sin(dLng/2)**2;
+  return 2 * R * Math.asin(Math.min(1, Math.sqrt(a)));
+}
+// Текущая позиция телефона. Сначала точный GPS, не вышло за 10 с — грубая
+// позиция по сети/Wi-Fi: в помещении GPS часто не ловит, а именно так
+// в августе «на части андроидов местоположение не определялось».
+function getGpsPositionOnce(opts) {
+  return new Promise((resolve, reject) => {
+    if(!navigator.geolocation) { reject(Object.assign(new Error('no-geo'), { code: 'nogeo' })); return; }
+    navigator.geolocation.getCurrentPosition(
+      pos => resolve({ lat: pos.coords.latitude, lng: pos.coords.longitude, accuracy: pos.coords.accuracy }),
+      err => reject(err), opts);
+  });
+}
+async function getGpsPosition() {
+  try { return await getGpsPositionOnce({ enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }); }
+  catch(e) {
+    if(e && e.code === 1) throw e;     // доступ запрещён — второй заход не поможет
+    return await getGpsPositionOnce({ enableHighAccuracy: false, timeout: 10000, maximumAge: 60000 });
+  }
+}
+// Сохранённая точка филиала (или null, если гео-проверка не настроена)
+async function loadFilialGeo(filial) {
+  try { const { data } = await sb.from('filial_geo').select('*').eq('filial', filial).maybeSingle(); return data || null; }
+  catch(e) { return null; }
+}
+
+// Старая сборка APK (до 16.12.2026) — в ней нет разрешения на геолокацию, и
+// определить место она не может в принципе. До GEO_OLD_APK_UNTIL такие телефоны
+// отмечаются без гео (с подсказкой обновиться), потом — только после обновления.
+// Признак: WebView («; wv)») и версия SlonApp ≤ 1.2.4 или её нет вовсе.
+const GEO_OLD_APK_UNTIL = '2026-12-24';
+const GEO_FIRST_APK = '1.2.5';
+function isOldApkWithoutGeo() {
+  const ua = navigator.userAgent || '';
+  if(!/; wv\)/.test(ua)) return false;
+  const m = ua.match(/SlonApp\/([\d.]+)/);
+  if(!m) return true;
+  const a = m[1].split('.').map(Number), b = GEO_FIRST_APK.split('.').map(Number);
+  for(let i = 0; i < 3; i++) { if((a[i]||0) !== (b[i]||0)) return (a[i]||0) < (b[i]||0); }
+  return false;
+}
+
+// Проверка, что сотрудник рядом с филиалом. → { ok, message?, soft? }
+// Координаты сотрудника никуда не отправляются и не хранятся: сравнение идёт
+// прямо на телефоне.
+async function verifyCheckinLocation(filial) {
+  const point = await loadFilialGeo(filial);
+  if(!point) return { ok: true }; // точка не задана — гео-проверки нет
+  let pos;
+  try { pos = await getGpsPosition(); }
+  catch(e) {
+    if(isOldApkWithoutGeo() && ymdLocal(new Date()) < GEO_OLD_APK_UNTIL) return { ok: true, soft: t('att.geoOldApk') };
+    if(isOldApkWithoutGeo()) return { ok: false, message: t('att.geoOldApkBlock') };
+    return { ok: false, message: e && e.code === 1 ? t('att.geoDenied') : t('att.geoNeed') };
+  }
+  const dist = Math.round(haversineMeters(pos.lat, pos.lng, point.lat, point.lng));
+  // Допуск = радиус + погрешность GPS (до 60 м), чтобы не блокировать из-за «гуляющего» сигнала
+  const allowed = (point.radius_m||150) + Math.min(pos.accuracy||0, 60);
+  if(dist > allowed) {
+    return { ok: false, message: t('att.geoFar', { d: dist, f: getFilialName(filial), r: point.radius_m||150 }) };
+  }
+  return { ok: true };
+}
 
 // ===== Общий пикер сотрудников по цехам (для задач и чек-листов) =====
 // Активные (невыполненные) задачи по сотруднику: имя → кол-во, по текущему филиалу
