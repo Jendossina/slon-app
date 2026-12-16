@@ -14,8 +14,20 @@ Deno.serve(async (req)=>{
   }
   try {
     const body = await req.text();
-    const { chat_id, text, media, document: doc, filename } = JSON.parse(body);
+    const { chat_id, text, media, document: doc, filename, probe } = JSON.parse(body);
     const TG_TOKEN = Deno.env.get("TG_TOKEN");
+    // probe — проверить, может ли бот писать в этот чат, ничего не отправляя:
+    // «печатает…» на секунду. Нужна, чтобы после рассылки найти тех, кому она не
+    // дошла (заблокировал бота, удалил чат), не присылая остальным второй раз.
+    if (probe) {
+      const pr = await fetch(`https://api.telegram.org/bot${TG_TOKEN}/sendChatAction`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ chat_id, action: 'typing' }),
+      });
+      return new Response(JSON.stringify(await pr.json()), {
+        headers: { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' }
+      });
+    }
 
     // doc — файл по ссылке (сейчас это APK из релизов GitHub). Отправляем
     // документом, потому что скачивание APK браузером на части телефонов молча
