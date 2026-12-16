@@ -140,23 +140,33 @@ function getCurrentTimeStr() {
 // (loadHome), поэтому карточка только рисует — своего запроса у неё нет.
 // Напоминание кальянным мастерам после отметки прихода (16.12.2026, просьба
 // владельца): карточка под отметкой на главной, пока идёт смена. Видна только
-// цеху «Кальянные мастера» и только до даты until. Миксы — список строк в mixes,
-// пустой список — только заголовок и текст.
+// цеху «Кальянные мастера» и только до даты until. Миксы прислал владелец:
+// состав в процентах и вкус одной строкой.
 const HOOKAH_CHECKIN_REMINDER = {
   dept: 'Кальянные мастера',
   until: '2027-01-07',
   title: '🎄 Не забывай про новогодние миксы!',
   text: 'Предлагай гостям праздничные вкусы — это настроение и твои чаевые.',
-  mixes: [],
+  mixes: [
+    { icon: '🍊', taste: 'Праздничный цитрусовый десерт с пряностью', parts: [['Мандарин', 40], ['Апельсин', 25], ['Ваниль', 20], ['Корица', 15]] },
+    { icon: '❄️', taste: 'Кисло-сладкий, морозный, ягодный', parts: [['Клюква', 35], ['Малина', 25], ['Гранат', 25], ['Лёгкая мята', 15]] },
+    { icon: '🧇', taste: 'Рождественская выпечка', parts: [['Вафли', 35], ['Ваниль', 25], ['Карамель', 25], ['Корица', 15]] },
+    { icon: '🌲', taste: 'Свежий зимний лес', parts: [['Зелёное яблоко', 35], ['Лесные ягоды', 30], ['Мята', 20], ['Лимон', 15]] },
+    { icon: '🍒', taste: 'Насыщенный праздничный десерт', parts: [['Вишня', 35], ['Шоколад', 25], ['Гранат', 25], ['Ваниль', 15]] },
+  ],
 };
 function hookahReminderHTML(record) {
   const r = HOOKAH_CHECKIN_REMINDER;
   if(!record || currentEmployee?.department !== r.dept || ymdLocal(new Date()) > r.until) return '';
-  const list = r.mixes.length
-    ? `<ul style="margin:8px 0 0;padding-left:18px;font-size:13px;line-height:1.5">${r.mixes.map(m => `<li>${escapeHtml(m)}</li>`).join('')}</ul>` : '';
+  const mixes = r.mixes.map(m => `
+    <div style="background:rgba(255,255,255,0.1);border-radius:10px;padding:10px 12px;margin-top:8px">
+      <div style="font-size:14px;font-weight:700">${m.icon} ${escapeHtml(m.taste)}</div>
+      <div style="display:flex;flex-wrap:wrap;gap:5px;margin-top:7px">${m.parts.map(([name, pct]) =>
+        `<span style="background:rgba(255,255,255,0.16);border-radius:999px;padding:3px 9px;font-size:12px;white-space:nowrap">${escapeHtml(name)} <b>${pct}%</b></span>`).join('')}</div>
+    </div>`).join('');
   return `<div class="card" style="background:linear-gradient(135deg,#7a1020,#b8232f);border:none;color:#fff;margin-bottom:12px">
     <div style="font-size:16px;font-weight:700">${escapeHtml(r.title)}</div>
-    <div style="font-size:13px;opacity:0.9;margin-top:4px;line-height:1.4">${escapeHtml(r.text)}</div>${list}
+    <div style="font-size:13px;opacity:0.9;margin-top:4px;line-height:1.4">${escapeHtml(r.text)}</div>${mixes}
   </div>`;
 }
 
