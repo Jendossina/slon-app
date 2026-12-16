@@ -266,7 +266,7 @@ async function openDailyPayroll() {
       if(!a || !a.check_in_time) {
         status = `<span style="color:#A13C3C">${tr('hr.notCheckedIn')}</span>`;
         // Камера у человека не работает — отмечает владелец, с указанием времени
-        if(isBoss()) status += ` <button onclick="manualCheckIn(${s.employee_id},'${escJsAttr(s.employee_name||emp?.name||'')}','${escJsAttr(s.shift_start||'')}')" style="background:#f0e6d2;color:#8a6a2f;border:none;border-radius:6px;padding:3px 8px;font-size:11px;font-weight:600;cursor:pointer">${tr('hr.manualCheckinBtn')}</button>`;
+        if(isBoss() || isAdmin()) status += ` <button onclick="manualCheckIn(${s.employee_id},'${escJsAttr(s.employee_name||emp?.name||'')}','${escJsAttr(s.shift_start||'')}')" style="background:#f0e6d2;color:#8a6a2f;border:none;border-radius:6px;padding:3px 8px;font-size:11px;font-weight:600;cursor:pointer">${tr('hr.manualCheckinBtn')}</button>`;
       }
       else if(a.is_late) status = tr('hr.arrivedLate',{time:a.check_in_time,m:a.late_minutes||''});
       else status = tr('hr.arrivedOnTime',{time:a.check_in_time});
@@ -297,12 +297,12 @@ async function openDailyPayroll() {
   } catch(e) { body.innerHTML = `<div class="empty"><div class="empty-text">${tr('common.error')+e.message}</div></div>`; }
 }
 
-// Ручная отметка прихода — только владелец (16.12.2026). С v170 без видео
+// Ручная отметка прихода — владелец и управляющие (16.12.2026). С v170 без видео
 // приход не записывается; если у человека не работает камера, его отмечает
 // владелец. Время спрашиваем: отмечать могут и задним числом. Опоздание и
 // штраф считает база (attendance_manual_checkin) от указанного времени.
 function manualCheckIn(empId, empName, shiftStart) {
-  if(!isBoss()) return;
+  if(!isBoss() && !isAdmin()) return;
   // Своё маленькое окно, а не prompt(): в WebView приложения prompt молча не открывается
   document.getElementById('manual-checkin-box')?.remove();
   const box = document.createElement('div');
