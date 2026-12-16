@@ -3671,3 +3671,21 @@ test('в меню «Ещё» нет непереведённых ключей', 
   const isKey = (s) => /^[a-z][a-zA-Z]*\.[a-zA-Z]+$/.test(s);
   expect(labels.filter(isKey), 'в меню показывается ключ вместо перевода').toEqual([]);
 });
+
+test('кальянщику после отметки — напоминание про новогодние миксы, другим цехам нет', async ({ page }) => {
+  await page.goto('/');
+  await page.waitForFunction(() => typeof renderShiftAndAttendance === 'function');
+  const res = await page.evaluate(() => {
+    const el = document.getElementById('home-attendance-card');
+    const shift = { shift_start: '12:00', shift_end: '00:00', filial: 'chekhov' };
+    const rec = { id: 1, check_in_time: '11:55', is_late: false, checkin_video: 'x' };
+    const out = {};
+    currentEmployee = { department: 'Кальянные мастера' };
+    renderShiftAndAttendance(shift, null); out.before = el.textContent.includes('новогодние миксы');
+    renderShiftAndAttendance(shift, rec); out.km = el.textContent.includes('новогодние миксы');
+    currentEmployee = { department: 'Официанты' };
+    renderShiftAndAttendance(shift, rec); out.waiter = el.textContent.includes('новогодние миксы');
+    return out;
+  });
+  expect(res).toEqual({ before: false, km: true, waiter: false });
+});

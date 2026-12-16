@@ -138,6 +138,28 @@ function getCurrentTimeStr() {
 // часы смены и кнопка под ними, всё видно без прокрутки.
 // Запись о приходе приезжает вместе с остальными данными главного экрана
 // (loadHome), поэтому карточка только рисует — своего запроса у неё нет.
+// Напоминание кальянным мастерам после отметки прихода (16.12.2026, просьба
+// владельца): карточка под отметкой на главной, пока идёт смена. Видна только
+// цеху «Кальянные мастера» и только до даты until. Миксы — список строк в mixes,
+// пустой список — только заголовок и текст.
+const HOOKAH_CHECKIN_REMINDER = {
+  dept: 'Кальянные мастера',
+  until: '2027-01-07',
+  title: '🎄 Не забывай про новогодние миксы!',
+  text: 'Предлагай гостям праздничные вкусы — это настроение и твои чаевые.',
+  mixes: [],
+};
+function hookahReminderHTML(record) {
+  const r = HOOKAH_CHECKIN_REMINDER;
+  if(!record || currentEmployee?.department !== r.dept || ymdLocal(new Date()) > r.until) return '';
+  const list = r.mixes.length
+    ? `<ul style="margin:8px 0 0;padding-left:18px;font-size:13px;line-height:1.5">${r.mixes.map(m => `<li>${escapeHtml(m)}</li>`).join('')}</ul>` : '';
+  return `<div class="card" style="background:linear-gradient(135deg,#7a1020,#b8232f);border:none;color:#fff;margin-bottom:12px">
+    <div style="font-size:16px;font-weight:700">${escapeHtml(r.title)}</div>
+    <div style="font-size:13px;opacity:0.9;margin-top:4px;line-height:1.4">${escapeHtml(r.text)}</div>${list}
+  </div>`;
+}
+
 function renderShiftAndAttendance(myShift, record) {
   const shiftEl = document.getElementById('home-shift-card');
   const attEl = document.getElementById('home-attendance-card');
@@ -184,7 +206,7 @@ function renderShiftAndAttendance(myShift, record) {
       ${head}
       ${body}
       <div id="checkin-status" style="font-size:12px;opacity:0.75;margin-top:8px;text-align:center;line-height:1.4"></div>
-    </div>`;
+    </div>${hookahReminderHTML(record)}`;
   } catch(e) { console.error(e); attEl.innerHTML = `<div class="card" style="margin-bottom:12px"><div class="card-title">${t('att.title')}</div><div style="font-size:12px;color:#A32D2D">${t('att.loadErr')}</div></div>`; }
 }
 
