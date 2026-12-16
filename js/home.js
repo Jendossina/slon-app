@@ -350,34 +350,49 @@ let checkinBusy = false;          // защита от второго нажат
 // именно оно заставляло людей сниматься второй раз.
 let checkinVideoPending = false;
 
-// ПОРЯДОК: сначала приход в базу, потом камера. Раньше было наоборот, и на
-// телефонах, где WebView снимать не даёт (сборки APK до 07.08.2026 — в манифесте
-// не было разрешения на камеру), человек не мог отметиться ВООБЩЕ: съёмка
-// уходила в системную камеру, Android выгружал приложение из памяти, отметка
-// не появлялась ни разу за смену. Теперь приход засчитан до того, как что-либо
-// может сломаться, а видео — отдельный шаг, который можно повторить кнопкой
-// «Дослать видео»; пока его нет, отметка помечена красным и старшие уведомлены.
+// ПОРЯДОК: сначала видео, потом приход в базу (с 16.12.2026).
+//
+// С 12.08 до 16.12 было наоборот — приход записывался до камеры. Тогда это
+// спасало телефоны со сборками APK до 07.08 (без разрешения CAMERA: съёмка
+// уходила в системную камеру, Android выгружал приложение, отметки не было
+// вовсе). Но этим стали пользоваться: нажал «Отмету», приход засчитан, а
+// запись отменил или закрыл приложение — и никому ничего не пришло. За месяц
+// до 16.12 у трёх человек без видео была половина и больше отметок, при том
+// что на таких же телефонах у остальных видео уходит.
+// Старых сборок в логах к 16.12 нет (все APK — SlonApp/1.2.4).
+//
+// Теперь отметка появляется, только когда ролик уже снят (непустой файл).
+// Отмена, закрытие приложения, пустая запись — отметки нет, нужно снять заново.
+// Отправка самого файла по-прежнему идёт после записи прихода, с повторами и
+// досылкой из IndexedDB: слабая связь не должна стоить человеку опоздания.
 async function startCheckIn() {
   if(checkinBusy) return;
   checkinBusy = true;
   try {
-    const ctx = await checkIn();
-    if(!ctx) return;
-    const { rec, myShift } = ctx;
-    checkinOnReady = file => sendResendVideo(rec.id, file);
-    checkinVideoPending = true;
+    checkinOnReady = finishCheckInWithVideo;
     const how = await recordCheckinVideo();
-    // Камеру внутри приложения открыть не дали — сняться человек, может, ещё и
-    // успеет системной, но управляющему это знать нужно сразу: такой телефон
-    // теряет видео и ему нужна свежая сборка приложения.
-    if(how !== 'recording') {
-      // Внутри приложения не пишем — дальше всё в руках человека, и кнопка
-      // «дослать видео» обязана быть на виду.
-      checkinVideoPending = false;
-      await loadHome();
-      notifyCheckinNoVideo(rec, myShift);
-    }
+    if(how === 'recording') return;          // дальше — onstop → finishCheckInWithVideo
+    // Камера в приложении не открылась. Если открылась системная ('fallback'),
+    // отметка запишется, когда человек снимет ролик там. Подсказку, что чинить,
+    // показываем в любом случае, старшим — сообщаем: без видео человек теперь
+    // отметиться не сможет, и узнать об этом надо до опоздания, а не после.
+    const hint = checkinCameraHint();
+    setCheckInStatus(hint === t('att.cameraBlocked') ? hint : hint + ' ' + t('att.noMarkWithoutVideo'), 'bad');
+    if(how === 'none') checkinOnReady = null;
+    notifyCheckinCameraFail();
   } finally { checkinBusy = false; }
+}
+
+// Ролик снят — теперь записываем приход и сразу прикладываем к нему видео
+async function finishCheckInWithVideo(file) {
+  if(checkinBusy) return;
+  checkinBusy = true;
+  checkinVideoPending = true;               // карточка не пугает «видео не отправлено»
+  try {
+    const ctx = await checkIn();
+    if(!ctx) { checkinVideoPending = false; return; }
+    await sendResendVideo(ctx.rec.id, file);
+  } finally { checkinBusy = false; checkinVideoPending = false; }
 }
 
 // Возвращает 'recording' — снимаем внутри приложения; 'fallback' — открыли
@@ -858,12 +873,13 @@ async function checkinWho() {
   return data;
 }
 
-// Приход есть, а подтвердить его нечем: камеру в приложении открыть не дали.
-// Старшим это важно знать сразу — и чтобы проверить человека, и чтобы понять,
-// что у него телефон со старой сборкой, которая видео теряет.
-async function notifyCheckinNoVideo(rec, myShift) {
+// Камеру в приложении открыть не дали, а без видео отметки теперь нет.
+// Старшим это важно знать сразу: человек на месте, но отметиться может не
+// суметь — и нужно понять, что чинить на его телефоне.
+async function notifyCheckinCameraFail() {
   try {
-    setCheckInStatus(checkinCameraHint(), 'bad');
+    const { data: myShifts } = await sb.from('schedules').select('*').eq('date', businessToday()).eq('employee_id', currentProfile.employee_id);
+    const myShift = pickDayShift(myShifts);
     const me = await checkinWho();
     const myLevel = (typeof JOB_TITLE_LEVEL !== 'undefined' ? (JOB_TITLE_LEVEL[me?.role]||0) : 0);
     // Что именно чинить на телефоне — иначе сообщение читают и ничего не делают
@@ -872,7 +888,7 @@ async function notifyCheckinNoVideo(rec, myShift) {
       : checkinCameraError === 'unsupported'
       ? 'На телефоне старая сборка приложения — она снимать внутри не умеет. Нужно переустановить APK.'
       : 'Камера в приложении не открылась.';
-    const msg = `⚠️ <b>Отметка без видео</b>\n\n👤 ${tgEscape(me?.name||currentProfile?.name||'')} · ${tgEscape(me?.role||'')}\n🕐 Пришёл в ${rec?.check_in_time||''}\n📍 ${getFilialName(myShift?.filial||currentFilial)}\n\n${tgEscape(why)}`;
+    const msg = `⚠️ <b>Не открылась камера при отметке</b>\n\n👤 ${tgEscape(me?.name||currentProfile?.name||'')} · ${tgEscape(me?.role||'')}\n🕐 ${getCurrentTimeStr()}\n📍 ${getFilialName(myShift?.filial||currentFilial)}\n\n${tgEscape(why)}`;
     if(me?.department) await notifyDeptSeniors(me.department, myLevel, msg, 'checkin');
     await notifyAdminsAll(msg, 'checkin');
   } catch(e) { console.error('notify no video', e); }

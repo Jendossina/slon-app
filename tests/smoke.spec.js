@@ -1206,14 +1206,16 @@ test('дашборд показывает перекос по позициям �
   expect(res, 'ручная правка отмечена').toContain('Расставлено вручную');
 });
 
-// Регресс-тест на жалобу «сотрудники не могут отметить приход» (12.08.2026).
-// На сборках APK до 07.08 в манифесте не было разрешения на камеру: getUserMedia
-// падал всегда, съёмка уходила в системную камеру, Android выгружал приложение
-// из памяти — и приход не записывался НИ РАЗУ за смену, потому что раньше код
-// без видео вообще ничего не писал. Теперь приход уходит в базу до камеры.
-test('приход записывается, даже если камера не работает (регресс-тест)', async ({ page }) => {
+// Отметка прихода без видео не записывается (16.12.2026).
+// С 12.08 приход уходил в базу ДО камеры (спасали старые APK без разрешения
+// CAMERA), и этим стали пользоваться: отметился, запись отменил — приход есть,
+// видео нет. Теперь порядок обратный: сперва ролик, потом приход. Проверяем,
+// что без ролика (отмена, камера не открылась) записи нет, а с роликом из
+// запасной системной камеры приход записывается и видео к нему уходит.
+test('приход без видео не записывается, с видео — записывается', async ({ page }) => {
   await page.route('**/rest/v1/**', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: '[]' }));
   await page.route('**/functions/v1/**', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: '{}' }));
+  await page.route('**/storage/v1/**', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: '{"Key":"x"}' }));
   await page.route('**/rest/v1/schedules**', (route) => route.fulfill({
     status: 200, contentType: 'application/json',
     body: JSON.stringify([{ id: 1, employee_id: 1, shift_start: '12:00', shift_end: '23:00', filial: 'chekhov', is_day_off: false }]),
@@ -1223,12 +1225,14 @@ test('приход записывается, даже если камера не
   const posted = [];
   await page.route('**/rest/v1/attendance**', (route) => {
     const req = route.request();
-    if (req.method() !== 'POST') {
-      // до отметки записи нет, после — она приезжает вместе с главным экраном
-      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(posted.length ? [record] : []) });
+    if (req.method() === 'POST') {
+      posted.push(req.postDataJSON());
+      return route.fulfill({ status: 201, contentType: 'application/json', body: JSON.stringify(record) });
     }
-    posted.push(req.postDataJSON());
-    return route.fulfill({ status: 201, contentType: 'application/json', body: JSON.stringify(record) });
+    if (req.method() === 'PATCH') return route.fulfill({ status: 204, body: '' });
+    const single = (req.headers()['accept'] || '').includes('vnd.pgrst.object');
+    const body = single ? JSON.stringify({ checkin_video: null }) : JSON.stringify(posted.length ? [record] : []);
+    return route.fulfill({ status: 200, contentType: 'application/json', body });
   });
 
   await page.goto('/');
@@ -1240,29 +1244,69 @@ test('приход записывается, даже если камера не
     document.getElementById('app-page').style.display = '';
     currentProfile = { role: 'employee', name: 'Тест', employee_id: 1 };
     currentUser = { id: '00000000-0000-0000-0000-000000000001', email: 'x@slon.uz' };
+    await loadHome();
 
-    // Телефон со старой оболочкой: снимать в приложении не даёт
-    navigator.mediaDevices.getUserMedia = () => Promise.reject(new Error('NotAllowedError'));
-    // Системная камера в тесте открыться не может — считаем, что человек её закрыл
-    let fallbackOpened = false;
-    document.getElementById('checkin-video-file').click = () => { fallbackOpened = true; };
+    // Камера в приложении не открывается — открывается системная
+    navigator.mediaDevices.getUserMedia = () => Promise.reject(Object.assign(new Error('no'), { name: 'NotAllowedError' }));
+    let fallbackOpened = 0;
+    const input = document.getElementById('checkin-video-file');
+    input.click = () => { fallbackOpened++; };
 
     await startCheckIn();
-    const att = document.getElementById('home-attendance-card');
-    return {
-      fallbackOpened,
-      cardText: att.textContent,
-      hasResendBtn: /startResendVideo/.test(att.innerHTML),
-      hasRecordBtn: /startCheckIn/.test(att.innerHTML),
+    // Человек закрыл системную камеру, ничего не сняв
+    await new Promise(r => setTimeout(r, 300));
+    const before = {
+      status: document.getElementById('checkin-status')?.textContent || '',
+      hasRecordBtn: /startCheckIn/.test(document.getElementById('home-attendance-card').innerHTML),
     };
+
+    // Второй заход: снял ролик системной камерой
+    await startCheckIn();
+    const dt = new DataTransfer();
+    dt.items.add(new File([new Uint8Array(4096)], 'v.mp4', { type: 'video/mp4' }));
+    input.files = dt.files;
+    await onCheckInVideo(input);
+    return { fallbackOpened, before };
   });
 
-  expect(posted.length, 'приход записан, хотя камера не открылась').toBe(1);
+  expect(res.fallbackOpened, 'запасная камера предложена').toBe(2);
+  expect(res.before.status, 'человеку сказано, что без видео отметки нет').toMatch(/без видео/i);
+  expect(res.before.hasRecordBtn, 'кнопка отметки осталась — можно снять заново').toBe(true);
+  expect(posted.length, 'приход записан ровно один раз — после ролика').toBe(1);
   expect(posted[0].employee_id).toBe(1);
-  expect(res.fallbackOpened, 'запасная камера всё же предложена').toBe(true);
-  expect(res.cardText, 'на карточке видно время прихода').toContain('12:03');
-  expect(res.hasResendBtn, 'есть кнопка «дослать видео»').toBe(true);
-  expect(res.hasRecordBtn, 'второй раз отмечаться не предлагают').toBe(false);
+});
+
+// Отмена записи в приложении — отметки нет
+test('отмена записи видео не оставляет отметку прихода', async ({ page }) => {
+  await page.route('**/rest/v1/**', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: '[]' }));
+  await page.route('**/functions/v1/**', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: '{}' }));
+  const posted = [];
+  await page.route('**/rest/v1/attendance**', (route) => {
+    if (route.request().method() === 'POST') posted.push(1);
+    return route.fulfill({ status: 200, contentType: 'application/json', body: '[]' });
+  });
+  await page.goto('/');
+  await page.waitForFunction(() => typeof window.startCheckIn === 'function');
+
+  const how = await page.evaluate(async () => {
+    currentProfile = { role: 'employee', name: 'Тест', employee_id: 1 };
+    currentUser = { id: '00000000-0000-0000-0000-000000000001', email: 'x@slon.uz' };
+    // Камера «есть»: поток с холста
+    const c = document.createElement('canvas'); c.width = 64; c.height = 48;
+    const ctx = c.getContext('2d');
+    const draw = setInterval(() => { ctx.fillStyle = '#' + Math.floor(Math.random()*0xffffff).toString(16).padStart(6,'0'); ctx.fillRect(0,0,64,48); }, 50);
+    navigator.mediaDevices.getUserMedia = async () => c.captureStream(15);
+    await startCheckIn();
+    const recording = document.getElementById('checkin-recorder').style.display === 'flex';
+    await new Promise(r => setTimeout(r, 1000));
+    cancelCheckinRecording();
+    await new Promise(r => setTimeout(r, 5000));   // дольше, чем длится запись
+    clearInterval(draw);
+    return recording;
+  });
+
+  expect(how, 'запись шла').toBe(true);
+  expect(posted.length, 'после отмены прихода в базе нет').toBe(0);
 });
 
 // Точка непрочитанных сообщений опрашивала чат раз в 15 секунд и на каждый тик
