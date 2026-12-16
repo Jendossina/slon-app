@@ -172,7 +172,7 @@ function renderShiftAndAttendance(myShift, record) {
       // «дослать». Многие жали её и снимались второй раз: в хранилище копились
       // дубли, которые база к отметке уже не пускает (видео можно только
       // дослать, перезаписать нельзя). Пока съёмка идёт — спокойный статус.
-      const needVideo = record.checkin_video ? '' : checkinVideoPending ? `
+      const needVideo = (record.checkin_video || record.manual_by) ? '' : checkinVideoPending ? `
         <div style="font-size:12px;opacity:0.8;margin-top:8px;line-height:1.4">${t('att.videoInProgress')}</div>` : `
         <button onclick="startResendVideo(${record.id})" style="width:100%;margin-top:10px;background:rgba(255,255,255,0.14);color:#fff;border:none;border-radius:10px;padding:11px;font-size:14px;font-weight:600;cursor:pointer">${t('att.resendVideoBtn')}</button>
         <div style="font-size:12px;color:#ff9b9b;margin-top:6px;line-height:1.4">${t('att.noVideoYet')}</div>`;
@@ -389,10 +389,107 @@ async function finishCheckInWithVideo(file) {
   checkinBusy = true;
   checkinVideoPending = true;               // карточка не пугает «видео не отправлено»
   try {
+    const frames = checkinFrames.length ? checkinFrames : await framesFromVideoFile(file);
+    checkinFrames = [];
+    const verdict = await checkCheckinFace(frames);
+    if(!verdict.ok) {
+      const msg = t('att.retakeVideo');
+      setCheckInStatus(msg, 'bad'); showToast(msg);
+      logCheckinFailure({ stage: 'face', reason: verdict.reason, bytes: file?.size });
+      checkinVideoPending = false;
+      return;
+    }
     const ctx = await checkIn();
     if(!ctx) { checkinVideoPending = false; return; }
     await sendResendVideo(ctx.rec.id, file);
   } finally { checkinBusy = false; checkinVideoPending = false; }
+}
+
+// ===== Проверка «в кадре лицо» (16.12.2026) =====
+// Снимали пол или закрывали камеру пальцем — такой ролик не засчитываем.
+// Два шага: сперва сам телефон отсекает чёрный и однотонный кадр (палец на
+// камере) — это мгновенно и без сети; потом ИИ (edge-функция check-face)
+// смотрит, есть ли лицо. Если ИИ недоступен или думает дольше 12 с — отметку
+// пропускаем: из-за нашей поломки человек без прихода остаться не должен.
+let checkinFrames = [];
+const FACE_CHECK_WAIT = 12000;
+
+// Кадр с видео → JPEG base64 шириной 320 px
+function grabVideoFrame(video) {
+  try {
+    if(!video || !video.videoWidth) return null;
+    const w = 320, h = Math.round(320 * video.videoHeight / video.videoWidth) || 240;
+    const c = document.createElement('canvas'); c.width = w; c.height = h;
+    c.getContext('2d').drawImage(video, 0, 0, w, h);
+    return c.toDataURL('image/jpeg', 0.7);
+  } catch(e) { return null; }
+}
+
+// Ролик из системной камеры: кадры достаём из файла. Не вышло — пустой список.
+function framesFromVideoFile(file) {
+  return new Promise(resolve => {
+    let url, done = false;
+    const finish = (frames) => { if(done) return; done = true; try { URL.revokeObjectURL(url); } catch(e) {} resolve(frames); };
+    try {
+      url = URL.createObjectURL(file);
+      const v = document.createElement('video');
+      v.muted = true; v.playsInline = true; v.preload = 'auto'; v.src = url;
+      const frames = [];
+      const marks = [];
+      v.onloadedmetadata = () => {
+        const d = isFinite(v.duration) && v.duration > 0 ? v.duration : 4;
+        marks.push(Math.min(1, d / 3), d / 2, Math.max(0, d - 0.5));
+        v.currentTime = marks.shift();
+      };
+      v.onseeked = () => {
+        const f = grabVideoFrame(v); if(f) frames.push(f);
+        if(marks.length && frames.length < 3) v.currentTime = marks.shift(); else finish(frames);
+      };
+      v.onerror = () => finish([]);
+      setTimeout(() => finish(frames), 6000);
+    } catch(e) { finish([]); }
+  });
+}
+
+// Тёмный или однотонный кадр (палец на камере, камера в стол). Считаем по
+// уменьшенной копии 32×24: средняя яркость и разброс.
+function frameLooksBlocked(dataUrl) {
+  return new Promise(resolve => {
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const c = document.createElement('canvas'); c.width = 32; c.height = 24;
+        const ctx = c.getContext('2d'); ctx.drawImage(img, 0, 0, 32, 24);
+        const px = ctx.getImageData(0, 0, 32, 24).data;
+        let sum = 0, sq = 0, n = 0;
+        for(let i = 0; i < px.length; i += 4) {
+          const y = 0.299 * px[i] + 0.587 * px[i + 1] + 0.114 * px[i + 2];
+          sum += y; sq += y * y; n++;
+        }
+        const mean = sum / n, std = Math.sqrt(Math.max(0, sq / n - mean * mean));
+        resolve(mean < 18 ? 'dark' : std < 10 ? 'covered' : '');
+      } catch(e) { resolve(''); }
+    };
+    img.onerror = () => resolve('');
+    img.src = dataUrl;
+  });
+}
+
+// { ok: true } — засчитываем; { ok: false, reason } — переснять
+async function checkCheckinFace(frames) {
+  if(!frames || !frames.length) return { ok: true };            // кадров нет — проверить нечем
+  setCheckInStatus(t('att.checkingVideo'));
+  const blocked = await Promise.all(frames.map(frameLooksBlocked));
+  if(blocked.every(Boolean)) return { ok: false, reason: 'local:' + blocked[0] };
+  try {
+    const res = await Promise.race([
+      sb.functions.invoke('check-face', { body: { frames: frames.map(f => f.split(',')[1]) } }),
+      new Promise(r => setTimeout(() => r({ timedOut: true }), FACE_CHECK_WAIT)),
+    ]);
+    if(res.timedOut || res.error || !res.data?.ok) return { ok: true };  // ИИ недоступен — не мешаем
+    if(res.data.face === false) return { ok: false, reason: 'ai:' + (res.data.reason || '') };
+    return { ok: true };
+  } catch(e) { return { ok: true }; }
 }
 
 // Возвращает 'recording' — снимаем внутри приложения; 'fallback' — открыли
@@ -450,6 +547,13 @@ async function recordCheckinVideo() {
     if(done) await done(file);
   };
   checkinRecorder.start();
+  // Кадры для проверки «видно ли лицо» — снимаем с превью прямо во время записи,
+  // из готового файла их потом не на всех телефонах достанешь
+  checkinFrames = [];
+  [1500, 3200].forEach(ms => setTimeout(() => {
+    const f = grabVideoFrame(video);
+    if(f && checkinRecorder) checkinFrames.push(f);
+  }, ms));
 
   // Обратный отсчёт: человеку видно, сколько осталось
   let left = CHECKIN_SECONDS;

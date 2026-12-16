@@ -1276,6 +1276,41 @@ test('приход без видео не записывается, с виде�
   expect(posted[0].employee_id).toBe(1);
 });
 
+// Ролик «пол или палец на камере» не засчитывается (16.12.2026): чёрный и
+// однотонный кадр отсекает сам телефон, остальное решает ИИ (check-face);
+// если ИИ недоступен — отметку пропускаем, а не держим человека.
+test('видео прихода без лица не засчитывается', async ({ page }) => {
+  await page.route('**/rest/v1/**', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: '[]' }));
+  let aiAnswer = { ok: true, face: false, reason: 'no_person' };
+  let aiStatus = 200;
+  await page.route('**/functions/v1/check-face', (route) =>
+    route.fulfill({ status: aiStatus, contentType: 'application/json', body: JSON.stringify(aiAnswer) }));
+  await page.goto('/');
+  await page.waitForFunction(() => typeof window.checkCheckinFace === 'function');
+
+  const setAi = async (answer, status) => { aiAnswer = answer; aiStatus = status; };
+  const frame = (kind) => page.evaluate((kind) => {
+    const c = document.createElement('canvas'); c.width = 320; c.height = 240;
+    const ctx = c.getContext('2d');
+    if (kind === 'black') { ctx.fillStyle = '#050505'; ctx.fillRect(0, 0, 320, 240); }
+    else if (kind === 'finger') { ctx.fillStyle = '#b5574a'; ctx.fillRect(0, 0, 320, 240); }
+    else { for (let i = 0; i < 400; i++) { ctx.fillStyle = `hsl(${i * 37 % 360},60%,${30 + i % 50}%)`; ctx.fillRect((i * 53) % 320, (i * 29) % 240, 24, 24); } }
+    return c.toDataURL('image/jpeg', 0.7);
+  }, kind);
+
+  const black = await frame('black'), finger = await frame('finger'), scene = await frame('scene');
+  const run = (frames) => page.evaluate((frames) => checkCheckinFace(frames), frames);
+
+  expect((await run([black, black])).ok, 'чёрный кадр — переснять').toBe(false);
+  expect((await run([finger, finger])).ok, 'палец на камере — переснять').toBe(false);
+  expect((await run([scene, scene])).ok, 'ИИ не нашёл лицо — переснять').toBe(false);
+  await setAi({ ok: true, face: true, reason: 'face' }, 200);
+  expect((await run([scene])).ok, 'лицо есть — засчитываем').toBe(true);
+  await setAi({ error: 'down' }, 500);
+  expect((await run([scene])).ok, 'ИИ сломан — не мешаем отметиться').toBe(true);
+  expect((await run([])).ok, 'кадров нет — не мешаем').toBe(true);
+});
+
 // Отмена записи в приложении — отметки нет
 test('отмена записи видео не оставляет отметку прихода', async ({ page }) => {
   await page.route('**/rest/v1/**', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: '[]' }));
