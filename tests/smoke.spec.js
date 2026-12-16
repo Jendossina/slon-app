@@ -1309,6 +1309,20 @@ test('видео прихода без лица не засчитывается'
   await setAi({ error: 'down' }, 500);
   expect((await run([scene])).ok, 'ИИ сломан — не мешаем отметиться').toBe(true);
   expect((await run([])).ok, 'кадров нет — не мешаем').toBe(true);
+
+  // «Дослать видео» к уже существующей отметке проверяется так же (16.12:
+  // через досылку прошёл ролик с закрытой рукой камерой)
+  const resend = await page.evaluate(async (black) => {
+    currentProfile = { role: 'employee', name: 'Тест', employee_id: 1 };
+    let sent = 0;
+    attachCheckinVideo = async () => { sent++; return true; };
+    checkinFrames = [black, black];
+    await startResendVideo(55).catch(() => {});
+    // recordCheckinVideo в тесте камеру не откроет — вызываем готовый обработчик напрямую
+    if (checkinOnReady) { checkinFrames = [black, black]; await checkinOnReady(new File([new Uint8Array(10)], 'v.mp4', { type: 'video/mp4' })); }
+    return sent;
+  }, black);
+  expect(resend, 'досылка ролика без лица не уходит').toBe(0);
 });
 
 // Гео-проверка прихода (вернули 16.12.2026): идёт ДО камеры. Далеко от точки

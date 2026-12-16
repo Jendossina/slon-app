@@ -396,20 +396,25 @@ async function finishCheckInWithVideo(file) {
   checkinBusy = true;
   checkinVideoPending = true;               // карточка не пугает «видео не отправлено»
   try {
-    const frames = checkinFrames.length ? checkinFrames : await framesFromVideoFile(file);
-    checkinFrames = [];
-    const verdict = await checkCheckinFace(frames);
-    if(!verdict.ok) {
-      const msg = t('att.retakeVideo');
-      setCheckInStatus(msg, 'bad'); showToast(msg);
-      logCheckinFailure({ stage: 'face', reason: verdict.reason, bytes: file?.size });
-      checkinVideoPending = false;
-      return;
-    }
+    if(!(await faceCheckPassed(file))) { checkinVideoPending = false; return; }
     const ctx = await checkIn();
     if(!ctx) { checkinVideoPending = false; return; }
     await sendResendVideo(ctx.rec.id, file);
   } finally { checkinBusy = false; checkinVideoPending = false; }
+}
+
+// Ролик прошёл проверку лица? Нет — говорим «сними нормально», пишем в журнал.
+// Общая для новой отметки и для «Дослать видео»: 16.12 через досылку к утренней
+// отметке без видео прошёл ролик с закрытой рукой камерой — там проверки не было.
+async function faceCheckPassed(file, recordId) {
+  const frames = checkinFrames.length ? checkinFrames : await framesFromVideoFile(file);
+  checkinFrames = [];
+  const verdict = await checkCheckinFace(frames);
+  if(verdict.ok) return true;
+  const msg = recordId ? t('att.retakeVideoResend') : t('att.retakeVideo');
+  setCheckInStatus(msg, 'bad'); showToast(msg);
+  logCheckinFailure({ recordId, stage: 'face', reason: verdict.reason, bytes: file?.size });
+  return false;
 }
 
 // ===== Проверка «в кадре лицо» (16.12.2026) =====
@@ -919,7 +924,12 @@ async function sendResendVideo(recordId, file) {
 
 // Дослать видео к отметке, у которой его нет (кнопка на главном экране)
 async function startResendVideo(recordId) {
-  checkinOnReady = file => sendResendVideo(recordId, file);
+  checkinOnReady = async file => {
+    checkinVideoPending = true;
+    try { if(!(await faceCheckPassed(file, recordId))) { checkinVideoPending = false; return; } }
+    catch(e) { /* проверка не должна ломать досылку */ }
+    await sendResendVideo(recordId, file);
+  };
   await recordCheckinVideo();
 }
 
