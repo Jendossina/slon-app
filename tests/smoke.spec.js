@@ -1294,6 +1294,19 @@ test('видео прихода без лица не засчитывается'
     const ctx = c.getContext('2d');
     if (kind === 'black') { ctx.fillStyle = '#050505'; ctx.fillRect(0, 0, 320, 240); }
     else if (kind === 'finger') { ctx.fillStyle = '#b5574a'; ctx.fillRect(0, 0, 320, 240); }
+    else if (kind === 'hand' || kind === 'handbright') {
+      // Рука на камере: красноватое пятно, свет сквозь пальцы — плавный перепад
+      const g = ctx.createRadialGradient(160, 120, 10, 160, 120, 200);
+      if (kind === 'hand') { g.addColorStop(0, '#5a2a26'); g.addColorStop(1, '#1e1210'); }
+      else { g.addColorStop(0, '#c2766a'); g.addColorStop(1, '#6e3c34'); }
+      ctx.fillStyle = g; ctx.fillRect(0, 0, 320, 240);
+    }
+    else if (kind === 'dimroom') {
+      // Тёмный зал, но видно человека: тёмный фон и светлое пятно лица
+      ctx.fillStyle = '#141414'; ctx.fillRect(0, 0, 320, 240);
+      ctx.fillStyle = '#8a7060'; ctx.beginPath(); ctx.ellipse(160, 110, 55, 70, 0, 0, 7); ctx.fill();
+      ctx.fillStyle = '#3a3030'; ctx.fillRect(90, 190, 140, 50);
+    }
     else { for (let i = 0; i < 400; i++) { ctx.fillStyle = `hsl(${i * 37 % 360},60%,${30 + i % 50}%)`; ctx.fillRect((i * 53) % 320, (i * 29) % 240, 24, 24); } }
     return c.toDataURL('image/jpeg', 0.7);
   }, kind);
@@ -1303,6 +1316,12 @@ test('видео прихода без лица не засчитывается'
 
   expect((await run([black, black])).ok, 'чёрный кадр — переснять').toBe(false);
   expect((await run([finger, finger])).ok, 'палец на камере — переснять').toBe(false);
+  const hand = await frame('hand'), handbright = await frame('handbright'), dimroom = await frame('dimroom');
+  const verdicts = await page.evaluate(async (fs) => Promise.all(fs.map(frameLooksBlocked)), [hand, handbright, dimroom, scene]);
+  expect(verdicts[0], 'тёмная рука на камере распознана').not.toBe('');
+  expect(verdicts[1], 'рука на свету (красное пятно) распознана').not.toBe('');
+  expect(verdicts[2], 'тёмный зал с человеком — не брак').toBe('');
+  expect(verdicts[3], 'обычная сцена — не брак').toBe('');
   expect((await run([scene, scene])).ok, 'ИИ не нашёл лицо — переснять').toBe(false);
   await setAi({ ok: true, face: true, reason: 'face' }, 200);
   expect((await run([scene])).ok, 'лицо есть — засчитываем').toBe(true);

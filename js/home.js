@@ -473,13 +473,21 @@ function frameLooksBlocked(dataUrl) {
         const c = document.createElement('canvas'); c.width = 32; c.height = 24;
         const ctx = c.getContext('2d'); ctx.drawImage(img, 0, 0, 32, 24);
         const px = ctx.getImageData(0, 0, 32, 24).data;
-        let sum = 0, sq = 0, n = 0;
+        let sum = 0, sq = 0, n = 0, rs = 0, gs = 0;
         for(let i = 0; i < px.length; i += 4) {
           const y = 0.299 * px[i] + 0.587 * px[i + 1] + 0.114 * px[i + 2];
-          sum += y; sq += y * y; n++;
+          sum += y; sq += y * y; n++; rs += px[i]; gs += px[i + 1];
         }
         const mean = sum / n, std = Math.sqrt(Math.max(0, sq / n - mean * mean));
-        resolve(mean < 18 ? 'dark' : std < 10 ? 'covered' : '');
+        const redness = rs / Math.max(1, gs);
+        // Пороги сняты 16.12.2026 с 47 настоящих роликов. Нормальные: разброс
+        // яркости 36+ (в тёмном зале тоже), красный к зелёному ≤ 1,34. Рука на
+        // камере НЕ чёрная — свет просвечивает сквозь пальцы: красное пятно,
+        // разброс 12–16, красный к зелёному 1,4–1,9 (два случая в тот же день
+        // прошли старый порог «разброс < 10»).
+        resolve(mean < 18 ? 'dark'
+              : std < 22 ? 'covered'
+              : (redness > 1.5 && std < 35) ? 'hand' : '');
       } catch(e) { resolve(''); }
     };
     img.onerror = () => resolve('');
