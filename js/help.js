@@ -60,11 +60,11 @@ async function askHelp(preset) {
   try {
     const { data: sessionData } = await sb.auth.getSession();
     const accessToken = sessionData?.session?.access_token;
-    const roleLabels = { admin:'Управляющий', manager:'Менеджер', employee:'Сотрудник', boss:'Владелец (наблюдатель)' };
+    const roleLabels = { admin:'Управляющий', manager:'Менеджер', employee:'Сотрудник', boss:'Директор (наблюдатель)' };
     const res = await fetch('https://omeomdkurvtvirhfkffu.supabase.co/functions/v1/ask-slon', {
       method: 'POST',
       headers: { 'Content-Type':'application/json', 'apikey': SUPABASE_KEY, 'Authorization':'Bearer '+(accessToken||SUPABASE_KEY) },
-      body: JSON.stringify({ question, role: roleLabels[currentRole()] || '' })
+      body: JSON.stringify({ question, role: isOwner() ? 'Владелец' : (roleLabels[currentRole()] || '') })
     });
     const result = await res.json();
     document.getElementById('help-typing')?.remove();

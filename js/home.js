@@ -6,7 +6,7 @@ async function loadHome() {
   const name = currentProfile?.name || currentUser?.email;
   document.getElementById('home-welcome-text').textContent = t('home.welcome', {name});
   const roleLabels = { admin: t('role.admin'), manager: t('role.manager'), employee: t('role.employee'), boss: t('role.boss') };
-  document.getElementById('home-role-text').textContent = roleLabels[role] || '';
+  document.getElementById('home-role-text').textContent = roleLabelFor(role);
   if(typeof flushPendingCheckinVideo === 'function') flushPendingCheckinVideo();
   loadHomeAnnouncements();
   if(typeof renderNewYear === 'function') renderNewYear();

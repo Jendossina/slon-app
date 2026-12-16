@@ -71,7 +71,7 @@ const I18N = {
     'login.diagVerdictOk': 'Связь в порядке — значит, дело в логине или пароле.',
     'login.subtitle': 'Система управления заведением',
     // Роли (приветствие на главной)
-    'role.admin': '👑 Управляющий', 'role.manager': '📋 Менеджер', 'role.employee': '👤 Сотрудник', 'role.boss': '🦉 Владелец (наблюдатель)',
+    'role.admin': '👑 Управляющий', 'role.manager': '📋 Менеджер', 'role.employee': '👤 Сотрудник', 'role.boss': '🦉 Директор', 'role.owner': '👑 Владелец',
     // Личный кабинет
     // Главная
     'ny.countdown': 'До Нового года {n} {word}', 'ny.tomorrow': 'С наступающим! Новый год уже этой ночью 🎆',
@@ -563,7 +563,7 @@ const I18N = {
     'hr.inSchedule': 'Работает по сменам — показывать в графике',
     'hr.inScheduleHint': 'Сними у руководителей цеха: цех им нужен для прав и уведомлений, а в сетке смен они не выходят.',
     'hr.phone': 'Телефон', 'hr.salaryPerShift': 'Ставка за смену (сум)', 'hr.login': 'Логин (без @slon.uz)', 'hr.password': 'Пароль', 'hr.systemRole': 'Роль в системе',
-    'hr.roleEmployee': 'Сотрудник', 'hr.roleManager': 'Менеджер', 'hr.roleAdmin': 'Управляющий', 'hr.roleBoss': 'Владелец (наблюдатель)',
+    'hr.roleEmployee': 'Сотрудник', 'hr.roleManager': 'Менеджер', 'hr.roleAdmin': 'Управляющий', 'hr.roleBoss': 'Директор (наблюдатель)',
     'hr.filialsCanWork': 'На каких филиалах может работать', 'hr.addEmpSubmit': 'Добавить сотрудника',
     'hr.pickFilial': 'Отметь хотя бы один филиал',
     'hr.grpHall': 'Зал', 'hr.grpBar': 'Бар', 'hr.grpHookah': 'Кальянная', 'hr.grpKitchen': 'Кухня', 'hr.grpMgmt': 'Руководство', 'hr.grpOther': 'Прочее',

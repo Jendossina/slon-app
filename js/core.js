@@ -1354,11 +1354,22 @@ function canSeeScreens() {
   return !!currentUser && SCREENS_PREVIEW_USERS.indexOf(currentUser.id) >= 0;
 }
 
+// Владелец приложения — Самойлов (роль admin, полные права). Роль boss в базе —
+// это НЕ владелец, а наблюдатель только для просмотра; с 16.12.2026 она
+// подписана «Директор» (у неё Цой, директор заведения). Всё «только
+// владельцу» завязано на этот id, а не на роль.
+const OWNER_USER_ID = '8d0f1022-502a-4d46-95bf-743d564ba505';
+function isOwner(userId) { return (userId || currentUser?.id) === OWNER_USER_ID; }
+// Подпись роли: владельцу — «Владелец», остальным — по роли
+function roleLabelFor(role, userId) {
+  if(isOwner(userId)) return t('role.owner');
+  return { admin: t('role.admin'), manager: t('role.manager'), employee: t('role.employee'), boss: t('role.boss') }[role] || '';
+}
+
 // Фотоотчёт по зонам с проверкой ИИ (js/zones.js) — пока только владельцу:
-// 15.12.2026 он попросил сначала проверить сам. Он же заводит зоны, хотя роль
-// владельца — наблюдатель (запись разрешена ему политикой в базе отдельно).
-// Открыть всем — убрать проверку здесь; права менеджеров в базе уже есть.
-const ZONES_PREVIEW_USERS = ['8d0f1022-502a-4d46-95bf-743d564ba505'];
+// 15.12.2026 он попросил сначала проверить сам. Открыть всем — убрать
+// проверку здесь; права менеджеров в базе уже есть.
+const ZONES_PREVIEW_USERS = [OWNER_USER_ID];
 function canSeeZones() {
   return !!currentUser && ZONES_PREVIEW_USERS.indexOf(currentUser.id) >= 0;
 }

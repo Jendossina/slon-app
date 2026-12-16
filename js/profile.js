@@ -15,7 +15,7 @@ async function loadProfile2() {
     const header = `<div class="welcome" style="text-align:center">
       <div class="avatar" style="width:60px;height:60px;font-size:20px;margin:0 auto 10px;background:var(--gold-light);color:#1a1611">${getInitials(name)}</div>
       <h3>${name}</h3>
-      <p>${roleLabels[role]||''}</p>
+      <p>${roleLabelFor(role)}</p>
     </div>`;
 
     // Собираем содержимое каждой вкладки
