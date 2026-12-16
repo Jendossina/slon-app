@@ -62,12 +62,17 @@ test('касса без гостей не сохраняется, карточк
     await saveKassa();
     const savedWithoutGuests = !!document.getElementById('modal-kassa').classList.contains('open');
     document.getElementById('kassa-guests').value = '50';
+    // С 12.11.2026 без фото Z-отчёта касса тоже не сохраняется
     await saveKassa();
-    return { employee, manager, savedWithoutGuests };
+    const savedWithoutPhoto = !!document.getElementById('modal-kassa').classList.contains('open');
+    document.getElementById('kassa-photo-url').value = 'kassa/test.jpg';
+    await saveKassa();
+    return { employee, manager, savedWithoutGuests, savedWithoutPhoto };
   });
   expect(r.employee, 'сотруднику карточка не положена').toBe('');
   expect(r.manager).toContain('Внести кассу');
   expect(r.savedWithoutGuests, 'без гостей окно не закрылось').toBe(true);
+  expect(r.savedWithoutPhoto, 'без фото Z-отчёта окно не закрылось').toBe(true);
   expect(posted, 'с гостями касса ушла в базу').not.toBe(null);
   expect(posted.breakdown.guests).toBe(50);
 });

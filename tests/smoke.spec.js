@@ -125,7 +125,8 @@ test('старший цеха ведёт свой отдел и не лезет 
   expect(res.lead.isLead).toBe(true);
   expect(res.lead.dept).toBe('Кальянные мастера');
   expect(res.lead.ownDept).toBe(true);
-  expect(res.lead.ownSchedule).toBe(true);
+  // График старшие цехов с 12.11.2026 не правят (кроме двух поимённых — см. тест «график: кто может править»)
+  expect(res.lead.ownSchedule).toBe(false);
   expect(res.lead.kbOwnBook).toBe(true);
   // и чего нельзя
   expect(res.lead.otherDept).toBe(false);
@@ -799,10 +800,13 @@ test('график: кто может править, а кто нет', async (
   await page.waitForFunction(() => typeof window.canEditScheduleDept === 'function');
 
   const r = await page.evaluate(() => {
-    const check = (role, empRole, empDept, dept) => {
+    // С 12.11.2026 график правят менеджеры и управляющий; с 15.11 ещё поимённо
+    // двое старших (SCHEDULE_EDITORS в core.js: id 44 — бар, 154 — кухня),
+    // и только свой цех. Остальные старшие цехов график не правят.
+    const check = (role, empRole, empDept, dept, empId = 1) => {
       eval(`
-        currentProfile = { role: ${JSON.stringify(role)}, employee_id: 1 };
-        currentEmployee = ${empRole ? `{ id:1, role: ${JSON.stringify(empRole)}, department: ${JSON.stringify(empDept)} }` : 'null'};
+        currentProfile = { role: ${JSON.stringify(role)}, employee_id: ${empId} };
+        currentEmployee = ${empRole ? `{ id:${empId}, role: ${JSON.stringify(empRole)}, department: ${JSON.stringify(empDept)} }` : 'null'};
       `);
       return window.canEditScheduleDept(dept);
     };
@@ -810,13 +814,12 @@ test('график: кто может править, а кто нет', async (
       adminAnyDept:      check('admin', null, null, 'Бармены'),
       managerAnyDept:    check('manager', null, null, 'Повара'),
       bossDenied:        check('boss', null, null, 'Бармены'),
+      namedBarOwn:       check('employee', 'Бар менеджер', 'Бармены', 'Бармены', 44),
+      namedBarOther:     check('employee', 'Бар менеджер', 'Бармены', 'Повара', 44),
+      namedKitchenOwn:   check('employee', 'Шеф повар', 'Повара', 'Повара', 154),
       seniorBarOwnDept:  check('employee', 'Старший бармен', 'Бармены', 'Бармены'),
-      seniorBarOther:    check('employee', 'Старший бармен', 'Бармены', 'Повара'),
-      barManagerOwn:     check('employee', 'Бар менеджер', 'Бармены', 'Бармены'),
       sousChefOwn:       check('employee', 'Су-шеф', 'Повара', 'Повара'),
-      headChefOwn:       check('employee', 'Шеф повар', 'Повара', 'Повара'),
       seniorHookahOwn:   check('employee', 'Старший кальянный мастер', 'Кальянные мастера', 'Кальянные мастера'),
-      hookahChefOwn:     check('employee', 'Шеф кальянной станции', 'Кальянные мастера', 'Кальянные мастера'),
       lineBartender:     check('employee', 'Бармен', 'Бармены', 'Бармены'),
       lineCook:          check('employee', 'Повар', 'Повара', 'Повара'),
       waiterOwn:         check('employee', 'Официант', 'Официанты', 'Официанты'),
@@ -824,11 +827,11 @@ test('график: кто может править, а кто нет', async (
   });
 
   // Кто ДОЛЖЕН мочь
-  for (const k of ['adminAnyDept','managerAnyDept','seniorBarOwnDept','barManagerOwn','sousChefOwn','headChefOwn','seniorHookahOwn','hookahChefOwn']) {
+  for (const k of ['adminAnyDept','managerAnyDept','namedBarOwn','namedKitchenOwn']) {
     expect(r[k], `${k} должен иметь право`).toBe(true);
   }
   // Кто НЕ должен
-  for (const k of ['bossDenied','seniorBarOther','lineBartender','lineCook','waiterOwn']) {
+  for (const k of ['bossDenied','namedBarOther','seniorBarOwnDept','sousChefOwn','seniorHookahOwn','lineBartender','lineCook','waiterOwn']) {
     expect(r[k], `${k} НЕ должен иметь право`).toBe(false);
   }
 });
