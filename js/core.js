@@ -1392,7 +1392,7 @@ function openMoreMenu() {
     ]},
     { title:t('more.group.team'), items:[
       {id:'hr', label:'👥 '+t('more.hr'), show:true},
-      {id:'bonus', label:'📊 '+t('more.bonus'), show:true},
+      {id:'bonus', label:'📊 '+t('more.bonus'), show: isOwner()}, // 18.12.2026: пока только владельцу — правила дорабатываются
       {id:'teamchat', label:'💬 '+t('more.teamchat'), show:true},
       {id:'feed', label:'📢 '+t('more.feed'), show:true},
       {id:'reviews', label:'⭐ '+t('more.reviews'), show:true},
@@ -1424,6 +1424,7 @@ function openMoreMenu() {
 }
 
 function showScreen(name, btn) {
+  if(name==='bonus' && !isOwner()) name = 'home';
   document.querySelectorAll('.screen').forEach(s=>s.classList.remove('active'));
   document.querySelectorAll('.nav-btn').forEach(b=>b.classList.remove('active'));
   const scr = document.getElementById('screen-'+name);
