@@ -16,6 +16,16 @@ const CHECKLIST_DEPT_ICONS = {'Официанты':'🍽️','Бармены':'�
 
 // Инициализация экрана чек-листов: определяем отдел и строим вкладки
 async function initChecklistScreen() {
+  if(checklistsPaused()) {
+    ++clLoadSeq;                   // ответ, который ещё в пути, поверх заглушки не рисуем
+    stopChecklistPolling(); unsubscribeChecklistRealtime();
+    document.getElementById('checklist-date').textContent = '';
+    document.getElementById('checklist-dept-switcher').style.display = 'none';
+    document.getElementById('checklist-tabs').innerHTML = '';
+    document.getElementById('checklist-content').innerHTML =
+      `<div class="empty"><div class="empty-icon">🛠️</div><div class="empty-text">${t('cl.paused')}</div></div>`;
+    return;
+  }
   document.getElementById('checklist-date').textContent = fmtLocale(new Date(businessToday()), {weekday:'long', day:'numeric', month:'long'});
   const canSeeAll = canEditData() || isBoss();
 

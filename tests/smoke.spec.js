@@ -3711,6 +3711,7 @@ test('чек-листы: один заход в сеть на открытие, 
   await page.goto('/');
   await page.waitForFunction(() => typeof window.initChecklistScreen === 'function');
   await page.evaluate(async () => {
+    window.checklistsPaused = () => false;   // проверяем сам экран, а не временную заглушку
     eval(`currentUser = { id: 'u1' }; currentProfile = { name: 'Тест', role: 'employee', employee_id: 1 };
       currentEmployee = { id: 1, department: 'Бармены' }; currentFilial = 'chekhov';`);
     await window.initChecklistScreen();
@@ -3731,4 +3732,21 @@ test('чек-листы: один заход в сеть на открытие, 
   failLogs = true;
   await page.evaluate(() => window.switchChecklistTab('a'));
   await expect(page.locator('#cl-row-10'), 'сбой сети не выглядит как пустой чек-лист').toHaveCount(0);
+});
+
+// Чек-листы временно закрыты (23.12.2026). Когда откроются — тест удалить.
+test('чек-листы на паузе: сотрудник и менеджер видят «идут работы», владелец — сам экран', async ({ page }) => {
+  let calls = 0;
+  await page.route('**/rest/v1/checklist_*', (r) => { calls++; return r.fulfill({ json: [] }); });
+  await page.goto('/');
+  await page.waitForFunction(() => typeof window.initChecklistScreen === 'function');
+  for (const role of ['employee', 'manager', 'admin', 'boss']) {
+    await page.evaluate((r) => { eval(`currentUser = { id: 'u1' }; currentProfile = { name: 'Тест', role: '${r}' };`); window.showScreen('checklist', null); }, role);
+    await expect(page.locator('#checklist-content')).toHaveText(/Временно недоступно, идут работы/);
+    await expect(page.locator('#checklist-tabs')).toBeEmpty();
+  }
+  expect(calls, 'закрытый экран в базу не ходит').toBe(0);
+  await page.evaluate(async () => { eval("currentUser = { id: OWNER_USER_ID }; currentProfile = { name: 'Владелец', role: 'admin' };"); await window.initChecklistScreen(); });
+  await expect(page.locator('#checklist-content')).not.toHaveText(/идут работы/);
+  expect(calls).toBeGreaterThan(0);
 });

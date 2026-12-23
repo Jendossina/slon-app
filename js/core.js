@@ -1366,6 +1366,13 @@ function roleLabelFor(role, userId) {
   return { admin: t('role.admin'), manager: t('role.manager'), employee: t('role.employee'), boss: t('role.boss') }[role] || '';
 }
 
+// Чек-листы и фото к ним временно закрыты (23.12.2026, решение владельца):
+// всем, кроме него, вместо экрана — «идут работы». Вернуть: здесь false И
+// включить в базе задания checklist-remind и checklist-overdue
+// (см. миграцию 2026-12-23_checklists_pause.sql), иначе сроки не проверяются.
+const CHECKLISTS_PAUSED = true;
+function checklistsPaused() { return CHECKLISTS_PAUSED && !isOwner(); }
+
 // Фотоотчёт по зонам с проверкой ИИ (js/zones.js) — пока только владельцу:
 // 15.12.2026 он попросил сначала проверить сам. Открыть всем — убрать
 // проверку здесь; права менеджеров в базе уже есть.
