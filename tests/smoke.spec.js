@@ -3692,3 +3692,43 @@ test('кальянщику после отметки — напоминание 
   });
   expect(res).toEqual({ before: false, km: true, waiter: false });
 });
+
+// «Чек-листы лагают» (23.12.2026): шаблон запрашивался дважды, всё шло по
+// очереди и повторялось на каждой вкладке. А ответ медленной вкладки мог
+// нарисоваться поверх той, на которую человек уже перешёл.
+test('чек-листы: один заход в сеть на открытие, вкладка без запроса шаблонов, поздний ответ не рисуется', async ({ page }) => {
+  const calls = { tpl: 0, logs: 0, emp: 0 };
+  let failLogs = false;
+  const tpl = (id, type) => ({ id, type, name: 'Лист ' + id, department: 'Бармены', is_active: true, items: [{ id: id * 10, text: 'пункт ' + id, section: 'с' }] });
+  await page.route('**/rest/v1/employees**', (r) => { calls.emp++; return r.fulfill({ json: [] }); });
+  await page.route('**/rest/v1/checklist_templates**', (r) => { calls.tpl++; return r.fulfill({ json: [tpl(1, 'a'), tpl(2, 'b'), tpl(3, 'c')] }); });
+  await page.route('**/rest/v1/checklist_logs**', async (r) => {
+    calls.logs++;
+    if (failLogs) return r.fulfill({ status: 500, json: { message: 'сбой' } });
+    if (r.request().url().includes('template_id=eq.2')) await new Promise((x) => setTimeout(x, 700));
+    return r.fulfill({ json: [{ id: 5, template_id: 1, items_done: [10], items_by: { 10: 'Тест' } }] });
+  });
+  await page.goto('/');
+  await page.waitForFunction(() => typeof window.initChecklistScreen === 'function');
+  await page.evaluate(async () => {
+    eval(`currentUser = { id: 'u1' }; currentProfile = { name: 'Тест', role: 'employee', employee_id: 1 };
+      currentEmployee = { id: 1, department: 'Бармены' }; currentFilial = 'chekhov';`);
+    await window.initChecklistScreen();
+  });
+  expect(calls, 'карточка уже есть, шаблоны и отметки — по одному запросу').toEqual({ tpl: 1, logs: 1, emp: 0 });
+  await expect(page.locator('#cl-progress-pct')).toHaveText('100%');
+
+  await page.evaluate(async () => {
+    const slow = window.switchChecklistTab('b');
+    const fast = window.switchChecklistTab('c');
+    await Promise.all([slow, fast]);
+  });
+  await page.waitForTimeout(900);
+  expect(calls.tpl, 'вкладки не перечитывают шаблоны').toBe(1);
+  await expect(page.locator('#checklist-content')).toContainText('пункт 3');
+  expect(await page.evaluate(() => eval('currentChecklistTemplate.id'))).toBe(3);
+
+  failLogs = true;
+  await page.evaluate(() => window.switchChecklistTab('a'));
+  await expect(page.locator('#cl-row-10'), 'сбой сети не выглядит как пустой чек-лист').toHaveCount(0);
+});

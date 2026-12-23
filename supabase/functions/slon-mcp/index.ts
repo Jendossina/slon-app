@@ -67,7 +67,7 @@ async function report(args: any) {
 
   const range = `filial=in.(${fids.join(",")})&date=gte.${from}&date=lte.${to}`;
   const created = `created_at=gte.${from}T03:00:00Z&created_at=lt.${addDays(to, 1)}T03:00:00Z`;
-  const [emps, sched, att, fin, misses, logs, tasks, reviews] = await Promise.all([
+  const [emps, sched, att, fin, misses, logs, tasks, reviews, stops, requests] = await Promise.all([
     rest("employees?select=id,name,department,status"),
     rest(`schedules?select=employee_id,date,shift_start,filial&is_day_off=is.false&${range}`),
     rest(`attendance?select=employee_id,user_name,date,is_late,late_minutes,late_excused,penalty,filial&${range}`),
@@ -76,6 +76,9 @@ async function report(args: any) {
     rest(`checklist_logs?select=template_id,date,filial,completed&${range}`),
     rest(`tasks?select=title,due_date,assigned_to_name,assigned_to,filial&status=neq.done&due_date=lt.${today}`),
     rest(`reviews?select=text,category,sentiment,filial,created_at&${created}`),
+    rest(`stoplist_items?select=name,note,state,area,filial,created_at&resolved_at=is.null`),
+    // Причину заявки не отдаём: там бывает личное
+    rest(`shift_requests?select=kind,employee_name,department,date,late_minutes,partner_name,filial&status=eq.pending`),
   ]);
   const emp: Record<string, any> = {};
   emps.forEach((e) => { emp[e.id] = e; });
@@ -146,6 +149,15 @@ async function report(args: any) {
         задача: x.title, срок: x.due_date, кому: x.assigned_to_name || x.assigned_to || "—",
         ...(x.filial ? {} : { филиал: "не указан" }),
       })),
+      стоп_лист_на_сейчас: stops.filter((x) => x.filial === f).map((x) => ({
+        позиция: x.name, цех: x.area, заметка: x.note || null,
+        состояние: x.state === "stop" ? "стоп" : "продать в первую очередь",
+        с: x.created_at.slice(0, 10),
+      })),
+      заявки_ждут_решения: requests.filter((x) => x.filial === f).map((x) => ({
+        вид: x.kind === "late" ? "опоздание" : "замена смены", кто: x.employee_name, цех: x.department,
+        на_дату: x.date, минут: x.late_minutes, с_кем: x.partner_name,
+      })),
       отзывы: {
         всего: rev.length,
         плохие: rev.filter((r) => r.sentiment === "negative").map((r) => ({ о_чём: r.category, текст: r.text })),
@@ -171,7 +183,7 @@ const TOOL = {
   name: "slon_report",
   title: "Отчёт Slon за период",
   description: "Данные заведений Slon (филиалы Истикбол и Чехов) за день или период до 31 дня: явка и опоздания "
-    + "с именами, штрафы за опоздания, касса и средний чек, просроченные чек-листы и задачи, отзывы гостей. "
+    + "с именами, штрафы за опоздания, касса и средний чек, просроченные чек-листы и задачи, стоп-лист, заявки на решение, отзывы гостей. "
     + "Только чтение. Без дат отдаёт вчерашний день. Перед пересказом учти поле «как_читать».",
   inputSchema: {
     type: "object",

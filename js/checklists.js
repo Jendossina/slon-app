@@ -6,6 +6,8 @@ let currentChecklistTemplate = null; // текущий шаблон — чтоб
 let clSaveTimer = null;              // таймер отложенного сохранения (даёт отметить пачку галочек)
 let clSaving = false;               // идёт ли сейчас запись (чтобы не было гонки/дублей)
 let clNotified = false;             // отправляли ли уже уведомление о выполнении
+let clTemplates = { dept: null, list: [] }; // шаблоны открытого отдела — вкладки переключаются без запроса за ними
+let clLoadSeq = 0;                  // номер загрузки: ответ устаревшей не рисуем поверх новой
 let clBaseline = [];                // items_done на момент загрузки — для безопасного слияния с чужими правками
 
 // «Менеджеры» — с 03.11.2026: свои чек-листы смены (открытие, контроль, отчёт)
@@ -20,8 +22,7 @@ async function initChecklistScreen() {
   // Отдел по умолчанию — свой у сотрудника
   let myDept = null;
   if(currentProfile?.employee_id) {
-    const { data: emp } = await sb.from('employees').select('department').eq('id', currentProfile.employee_id).single();
-    myDept = emp?.department || null;
+    myDept = await myDepartment();   // из уже загруженной карточки, без запроса
   }
   if(!currentChecklistDept) currentChecklistDept = myDept || 'Официанты';
 
@@ -48,8 +49,24 @@ function switchChecklistDept(dept) {
 async function buildChecklistTabs() {
   const tabsEl = document.getElementById('checklist-tabs');
   const content = document.getElementById('checklist-content');
+  const seq = ++clLoadSeq;
+  const dept = currentChecklistDept;
+  // Прежний список убираем сразу: галочка, нажатая на нём во время загрузки, потерялась бы
+  content.innerHTML = `<div class="loading">${t('common.loading')}</div>`;
   try {
-    const { data: templates } = await sb.from('checklist_templates').select('id,name,type,department').eq('department', currentChecklistDept).eq('is_active', true).order('id');
+    await flushChecklistSave();   // раньше чтения, иначе прочитаем строку без своих последних отметок
+    // Шаблоны и отметки дня — одновременно. Раньше шли по очереди, а шаблон
+    // запрашивался дважды: на мобильном интернете это и были «лаги».
+    const [tplRes, logRes] = await Promise.all([
+      sb.from('checklist_templates').select('*').eq('department', dept).eq('is_active', true).order('id'),
+      sb.from('checklist_logs').select('*').eq('date', businessToday()).eq('filial', currentFilial).order('id'),
+    ]);
+    if(seq !== clLoadSeq) return;
+    // Ошибка сети — это ошибка, а не «чек-листов нет» и не «ничего не отмечено»
+    if(tplRes.error) throw tplRes.error;
+    if(logRes.error) throw logRes.error;
+    const templates = tplRes.data;
+    clTemplates = { dept, list: templates || [] };
     if(!templates || templates.length===0) {
       tabsEl.innerHTML = '';
       content.innerHTML = `<div class="empty"><div class="empty-icon">☑️</div><div class="empty-text">${t('cl.noneForDept',{dept:currentChecklistDept})}</div></div>`;
@@ -59,31 +76,46 @@ async function buildChecklistTabs() {
     if(!currentChecklistType || !templates.find(t=>t.type===currentChecklistType)) {
       currentChecklistType = templates[0].type;
     }
-    tabsEl.innerHTML = templates.map(t=>`<button onclick="switchChecklistTab('${escJsAttr(t.type)}')" class="chip${t.type===currentChecklistType?' on':''}">${escapeHtml(t.name)}</button>`).join('');
-    await loadChecklist(currentChecklistType);
+    renderChecklistTabs();
+    await loadChecklist(currentChecklistType, logRes.data || []);
   } catch(e) {
+    if(seq !== clLoadSeq) return;
     content.innerHTML = `<div class="empty"><div class="empty-text">${t('cl.loadErr')}</div></div>`;
   }
 }
 
-async function switchChecklistTab(type, btn) {
-  currentChecklistType = type;
-  await buildChecklistTabs();
+function renderChecklistTabs() {
+  document.getElementById('checklist-tabs').innerHTML = clTemplates.list.map(t=>`<button onclick="switchChecklistTab('${escJsAttr(t.type)}')" class="chip${t.type===currentChecklistType?' on':''}">${escapeHtml(t.name)}</button>`).join('');
 }
 
-async function loadChecklist(type) {
-  await flushChecklistSave(); // досохраняем отметки предыдущего чек-листа перед перерисовкой
+async function switchChecklistTab(type, btn) {
+  currentChecklistType = type;
+  if(clTemplates.dept !== currentChecklistDept) return buildChecklistTabs();
+  renderChecklistTabs();
+  await loadChecklist(type);
+}
+
+// dayLogs — отметки дня, если их только что прочитали вместе с шаблонами
+async function loadChecklist(type, dayLogs) {
+  const seq = ++clLoadSeq;
   const content = document.getElementById('checklist-content');
   content.innerHTML = `<div class="loading">${t('common.loading')}</div>`;
+  if(!dayLogs) await flushChecklistSave(); // досохраняем отметки предыдущего чек-листа перед перерисовкой
+  if(seq !== clLoadSeq) return;
   document.getElementById('checklist-date').textContent = fmtLocale(new Date(businessToday()), {weekday:'long', day:'numeric', month:'long'});
 
   try {
     // Get template
-    const { data: templates } = await sb.from('checklist_templates').select('*').eq('type', type).eq('department', currentChecklistDept).eq('is_active', true);
+    let templates = clTemplates.dept === currentChecklistDept ? clTemplates.list.filter(x => x.type === type) : [];
+    if(!templates.length) {
+      const res = await sb.from('checklist_templates').select('*').eq('type', type).eq('department', currentChecklistDept).eq('is_active', true);
+      if(seq !== clLoadSeq) return;
+      if(res.error) throw res.error;
+      templates = res.data;
+    }
     if(!templates || templates.length===0) { content.innerHTML=`<div class="empty"><div class="empty-icon">☑️</div><div class="empty-text">${t('cl.notFound')}</div></div>`; return; }
     const template = templates[0];
     const items = template.items;
-    currentChecklistTemplate = template; // запоминаем, чтобы toggle не лез в базу за total
 
     // Общий чек-лист на отдел/смену: берём лог по (шаблон + дата + филиал), без привязки к пользователю.
     // Если из-за старых персональных записей строк несколько — берём самую заполненную.
@@ -91,12 +123,19 @@ async function loadChecklist(type) {
     // заполненный после полуночи, относится к дню НАЧАЛА смены. Так же считает
     // проверка просрочки в базе (business_today) — даты обязаны совпадать.
     const todayStr = businessToday();
-    const { data: logs } = await sb.from('checklist_logs')
-      .select('*')
-      .eq('template_id', template.id)
-      .eq('date', todayStr)
-      .eq('filial', currentFilial)
-      .order('id');
+    let logs = dayLogs && dayLogs.filter(l => l.template_id === template.id);
+    if(!logs) {
+      const res = await sb.from('checklist_logs')
+        .select('*')
+        .eq('template_id', template.id)
+        .eq('date', todayStr)
+        .eq('filial', currentFilial)
+        .order('id');
+      if(seq !== clLoadSeq) return;
+      if(res.error) throw res.error;   // иначе заполненный лист показался бы пустым
+      logs = res.data;
+    }
+    currentChecklistTemplate = template; // запоминаем вместе с отметками, чтобы toggle не лез в базу за total
 
     currentChecklistLog = (logs && logs.length)
       ? logs.reduce((a,b)=> ((b.items_done?.length||0) > (a.items_done?.length||0) ? b : a), logs[0])
@@ -163,7 +202,7 @@ async function loadChecklist(type) {
     if(typeof renderChecklistZones === 'function') renderChecklistZones(template);
     subscribeChecklistRealtime(template.id, todayStr); // мгновенная синхронизация (realtime)
     startChecklistPolling();                            // запасной опрос, если realtime отвалится
-  } catch(e) { console.error(e); content.innerHTML=`<div class="loading">${t('cl.loadErrShort')}</div>`; }
+  } catch(e) { console.error(e); if(seq === clLoadSeq) content.innerHTML=`<div class="loading">${t('cl.loadErrShort')}</div>`; }
 }
 
 // Живое обновление общего чек-листа. Основной путь — Supabase Realtime (мгновенно),
@@ -749,7 +788,7 @@ async function loadChecklistMisses() {
         <div class="item-info">
           <div class="item-name" style="font-size:13px">${escapeHtml(m.template_name||'')}</div>
           <div class="item-sub">${fmtLocale(new Date(m.date),{day:'numeric',month:'short'})} · ${t('cld.wasDue',{time:cldDeadline(m.due_time)})}</div>
-          <div class="item-sub">${escapeHtml(m.employee_names||'—')}${m.points_given>0?` · <span style="color:#A13C3C">${t('cld.pointsGiven',{n:m.points_given})}</span>`:''}</div>
+          <div class="item-sub">${escapeHtml(m.employee_names||t('cld.nobody'))}${m.points_given>0?` · <span style="color:#A13C3C">${t('cld.pointsGiven',{n:m.points_given})}</span>`:''}</div>
         </div>
         <span onclick="deleteChecklistMiss(${m.id})" style="color:#A32D2D;cursor:pointer;font-weight:700">✕</span>
       </div>`).join('');

@@ -723,8 +723,8 @@ async function loadDashChecklists() {
       name: escapeHtml(m.template_name || '—'),
       val: m.points_given > 0 ? `−${m.points_given} <small>${t('dash.c.points')}</small>` : '', color: 'var(--bad)',
       meta: fmtDateShort(m.date, { weekday:'short', day:'numeric', month:'short' })
-            + ' · ' + t('cld.wasDue', { time:(m.due_time || '').slice(0, 5) }),
-      chips: nameChips(m.employee_names),
+            + ' · ' + t('cld.wasDue', { time:cldDeadline(m.due_time) }),
+      chips: m.employee_names ? nameChips(m.employee_names) : [dashChip(t('cld.nobody'), 'warn')],
     });
     if(misses.length) {
       misses.sort((a, b) => String(b.date).localeCompare(String(a.date)));
@@ -825,14 +825,14 @@ async function loadDashChecklists() {
           return dashLine({
             name: escapeHtml(tpl[l.template_id].name), val: p + '%', color: dashTone(p), bar: p,
             meta: t('dash.c.doneOf', { done:(l.items_done || []).length, total:totalOf(l.template_id) }),
-            chips: (late ? [dashChip(t('dash.c.lateChip', { time:(late.due_time || '').slice(0, 5) }), 'bad')] : []).concat(whoChips(l)),
+            chips: (late ? [dashChip(t('dash.c.lateChip', { time:cldDeadline(late.due_time) }), 'bad')] : []).concat(whoChips(l)),
           });
         }).join('')
         // Не начатые в этот день чек-листы видны только как невыполнения
         + missOnly.map(m => dashLine({
             name: escapeHtml(m.template_name || '—'), val: t('dash.c.notStarted'), color: 'var(--bad)',
-            meta: t('cld.wasDue', { time:(m.due_time || '').slice(0, 5) }),
-            chips: nameChips(m.employee_names),
+            meta: t('cld.wasDue', { time:cldDeadline(m.due_time) }),
+            chips: m.employee_names ? nameChips(m.employee_names) : [dashChip(t('cld.nobody'), 'warn')],
           })).join('');
         return dashFold(fmtDateShort(d, { weekday:'long', day:'numeric', month:'long' }), right, body, i === 0);
       }).join(''), { count: days.length, hint: t('dash.c.dayHint') });
