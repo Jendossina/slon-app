@@ -251,51 +251,23 @@ async function loadBadgesBlock(employeeId) {
     const monthAgoStr = ymdLocal(monthAgo);
     const todayStr = ymdLocal(now);
 
-    // Явка (30 дней), задачи и бой посуды — параллельно
-    const empName = currentProfile?.name;
-    const [attR, myTasksR, breaksR, empR] = await Promise.all([
+    // Явка (30 дней), задачи — параллельно
+    const [attR, myTasksR] = await Promise.all([
       sb.from('attendance').select('date,is_late').eq('employee_id', employeeId).gte('date', monthAgoStr).order('date',{ascending:false}),
       sb.from('tasks').select('status').eq('assigned_to_id', currentUser.id),
-      empName
-        ? sb.from('dishware_moves').select('id').eq('move_type','break').eq('user_name', empName).gte('created_at', monthAgoStr+'T00:00:00')
-        : Promise.resolve({ data: [] }),
-      sb.from('employees').select('role,salary').eq('id', employeeId).single(),
     ]);
     const attList = attR.data || [];
     const lateInMonth = attList.filter(a=>a.is_late).length;
     const shiftsInMonth = attList.length;
-    // серия последних смен без опозданий
-    let streak = 0;
-    for(const a of attList) { if(a.is_late) break; streak++; }
 
     const doneTasks = (myTasksR.data||[]).filter(t=>t.status==='done').length;
-    const breakCount = (breaksR.data||[]).length;
 
     // Определяем бейджи: earned (получен) + progress (0..1)
     const badges = [
-      { icon:'🔥', name:t('pf.b.perfectWeek'), desc:t('pf.b.perfectWeekD'), earned: streak>=7, prog: Math.min(1, streak/7), progText: `${Math.min(streak,7)}/7 ${t('pf.b.shifts')}` },
-      { icon:'🎯', name:t('pf.b.punctual'), desc:t('pf.b.punctualD'), earned: streak>=20, prog: Math.min(1, streak/20), progText: `${Math.min(streak,20)}/20 ${t('pf.b.shifts')}` },
       { icon:'💎', name:t('pf.b.discipline'), desc:t('pf.b.disciplineD'), earned: shiftsInMonth>=1 && lateInMonth===0, prog: lateInMonth===0?1:0, progText: lateInMonth===0?t('pf.b.clean'):t('pf.b.lateCount',{n:lateInMonth}) },
       { icon:'✅', name:t('pf.b.performer'), desc:t('pf.b.performerD'), earned: doneTasks>=50, prog: Math.min(1, doneTasks/50), progText: `${Math.min(doneTasks,50)}/50` },
       { icon:'🏆', name:t('pf.b.taskMaster'), desc:t('pf.b.taskMasterD'), earned: doneTasks>=100, prog: Math.min(1, doneTasks/100), progText: `${Math.min(doneTasks,100)}/100` },
-      { icon:'🍽️', name:t('pf.b.careful'), desc:t('pf.b.carefulD'), earned: breakCount===0, prog: breakCount===0?1:0, progText: breakCount===0?t('pf.b.none'):t('pf.b.breakCount',{n:breakCount}) },
     ];
-
-    // Аттестация: стимул для тех, кто ещё на базовой ставке (официанты/бармены/кальянщики).
-    // Статус выводим из ставки: 250 000+ = сдал. Уволенных/сеньоров это не касается.
-    const emp = empR?.data;
-    if(emp && ATTESTATION_ROLES.includes(emp.role)) {
-      const passed = Number(emp.salary||0) >= ATTESTATION_PASSED;
-      const isWaiter = emp.role === 'Официант';
-      badges.push({
-        icon: '🎓',
-        name: isWaiter ? t('pf.b.menuPassed') : t('pf.b.attPassed'),
-        desc: isWaiter ? t('pf.b.menuDesc') : t('pf.b.attDesc'),
-        earned: passed,
-        prog: passed ? 1 : 0,
-        progText: passed ? t('pf.b.rateSet') : t('pf.b.rateWill'),
-      });
-    }
 
     const earned = badges.filter(b=>b.earned);
     const inProgress = badges.filter(b=>!b.earned);

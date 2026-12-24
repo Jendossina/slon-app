@@ -4,7 +4,6 @@ const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 
 // Ставки за смену по должностям — менеджер/управляющий выбирает кнопкой в карточке сотрудника.
 // Для должностей с аттестацией — два варианта: до (200 000) и после (250 000) сдачи.
-const ATTESTATION_ROLES = ['Официант', 'Бармен', 'Кальянный мастер']; // ставка зависит от аттестации
 const ATTESTATION_BASE = 200000;   // до сдачи
 const ATTESTATION_PASSED = 250000; // после сдачи
 const SALARY_PRESETS = {
